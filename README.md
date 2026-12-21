@@ -56,12 +56,6 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [ ] G3 Live order tracking
 - [ ] Bonus features
 
-## AI usage log
-
-| Date | Tool/model | Used for | Notes |
-|---|---|---|---|
-| 2026-12-21 | OpenCode / Big Pickle | Planning, scaffolding | Human reviews all generated code before shipping. |
-
 ## Docs
 
 See `ARCHITECTURE.md` for diagram, data model, and trade-offs.
