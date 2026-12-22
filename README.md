@@ -6,13 +6,48 @@ Order food from any AI assistant over MCP. This project contains:
 2. **Twiggy MCP server** — remote Streamable HTTP MCP endpoint at `/mcp`, bearer-token authenticated, exposing the required tools.
 3. **Genie web app** — streaming chat, visible tool-call trace, live cart panel (to be built).
 
+## What has been done till now
+
+### Completed
+- **Project skeleton & contract lock**
+  - FastAPI backend scaffolded.
+  - Required endpoint names locked: `POST /api/eval/token`, `/mcp`.
+  - Required MCP tool names locked.
+  - `.env.example` added; secrets are kept in local `.env` (gitignored).
+- **Database (Postgres) + schema**
+  - SQLAlchemy models created (10 tables): `users`, `profiles`, `restaurants`, `dishes`, `carts`, `cart_items`, `order_previews`, `orders`, `order_items`, `order_status_events`.
+  - DB connection configured via `DATABASE_URL`.
+- **Dataset seeding**
+  - Idempotent seed script loads `dataset/twiggy_genie_v1` (120 restaurants, 3000 dishes).
+  - Dataset IDs preserved (`R001..R120`, `D0001..D3000`).
+- **Auth / eval contract**
+  - `POST /api/eval/token` implemented (creates fresh user + profile, returns bearer token).
+  - Bearer auth implemented (`/api/me` verifies token/profile).
+- **Commerce API (M2 first pass)**
+  - Search restaurants with filters (city/cuisine/query/veg/rating/price/ETA).
+  - Menu fetch by restaurant.
+  - Cart APIs (view/add/clear).
+  - Order preview + place order with confirmation-id gate.
+  - Track order + cancel order.
+  - Order lifecycle simulator: `PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`.
+  - Closed restaurants blocked from ordering.
+  - Basic guardrails in code: diet/allergen checks, user isolation, confirmation-id validation.
+- **Testing**
+  - Local pytest tests passing.
+  - APIs tested manually in Postman.
+
+### In progress / next
+- MCP server (`/mcp`) real Streamable HTTP implementation.
+- Agent/Genie chat flow.
+- Full guardrails hardening and eval script.
+
 ## Required contract (locked)
 
 - `POST /api/eval/token` with JSON profile:
   ```json
   {"diet":"veg|jain|eggetarian|nonveg","allergens":["peanut"],"city":"Bengaluru","budget":500}
   ```
-  returns `{"token":"..."}`. The token is a bearer token for a fresh user and works on `/mcp`.
+  returns `{"token":"..."}`. The token is a bearer token for a fresh user and works for authenticated APIs (and will work for `/mcp`).
 - MCP endpoint: `/mcp`
 - MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
 
@@ -20,19 +55,44 @@ Order food from any AI assistant over MCP. This project contains:
 
 ```bash
 # 1. copy env
-cp .env.example .env   # Windows: copy .env.example .env
+cp .env.example .env   # Windows PowerShell: Copy-Item .env.example .env
 
-# 2. backend (recommended: Python 3.11+)
+# 2. backend (Python 3.11+)
 cd backend
 python -m venv .venv
 # activate: .venv\Scripts\activate (Windows) or source .venv/bin/activate
 pip install -r requirements.txt
 
-# 3. run
+# 3. set backend/.env DATABASE_URL and JWT_SECRET
+
+# 4. seed dataset
+python -m app.seed.seed_data
+
+# 5. run API
 uvicorn app.main:app --reload
 ```
 
 Open `http://localhost:8000/health`. API docs: `http://localhost:8000/docs`.
+
+## Postman testing (current)
+
+1. **Create eval token**
+   - `POST http://localhost:8000/api/eval/token`
+   - Body:
+     ```json
+     {"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
+     ```
+2. Copy `token` from response and set Authorization: `Bearer <token>`.
+3. Test APIs:
+   - `GET /api/me`
+   - `GET /api/restaurants/search?cuisine=South%20Indian&veg_only=true&max_price=300`
+   - `GET /api/restaurants/{restaurant_id}/menu`
+   - `POST /api/cart/items` (`{"dish_id":"D0001","quantity":2}`)
+   - `GET /api/cart`
+   - `POST /api/orders/preview`
+   - `POST /api/orders/place` (`{"confirmation_id":"<id from preview>"}`)
+   - `GET /api/orders/{order_id}`
+   - `POST /api/orders/{order_id}/cancel`
 
 ## Dataset
 
@@ -41,20 +101,27 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 ## Test logins / tokens
 
 - Automated tests: call `POST /api/eval/token` (see contract above).
-- UI users: signup/login endpoints will be documented here when implemented.
+- Manual testing: generate a bearer token via `/api/eval/token` and use it in Postman.
+- UI users: signup/login endpoints will be documented when implemented.
 
 ## Feature status
 
-- [ ] M1 Auth and profile
-- [ ] M2 Commerce API
+- [x] M1 Auth and profile (eval-token flow + profile; basic auth foundation)
+- [x] M2 Commerce API (first pass: search/menu/cart/orders/lifecycle/ETA)
 - [ ] M3 MCP server
 - [ ] M4 Genie agent
-- [ ] M5 Guardrails in code
+- [ ] M5 Guardrails in code (basic checks done; hardening pending)
 - [ ] M6 Evals (25+ intents)
 - [ ] G1 Streaming replies + tool-call trace
 - [ ] G2 Preference memory
 - [ ] G3 Live order tracking
 - [ ] Bonus features
+
+## AI usage log
+
+| Date | Tool/model | Used for | Notes |
+|---|---|---|---|
+| 2026-12-21 | OpenCode / Big Pickle | Planning, scaffolding, DB schema, commerce API implementation | Human reviews and tests all generated code before shipping. |
 
 ## Docs
 
