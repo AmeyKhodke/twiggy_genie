@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import Depends, FastAPI
 from sqlalchemy.orm import Session
 
+from app.api.commerce import router as commerce_router
 from app.database import Base, engine, get_db
 from app.models import Profile, User  # noqa: F401 - ensures models are registered
 import app.models  # noqa: F401
@@ -16,6 +17,8 @@ app = FastAPI(
     version="0.1.0",
     description="Commerce API + MCP server for Twiggy Genie.",
 )
+
+app.include_router(commerce_router)
 
 
 @app.on_event("startup")
