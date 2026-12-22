@@ -33,3 +33,6 @@ Thumbs.db
 
 # Original dataset drop location (kept locally; repo uses dataset/twiggy_genie_v1)
 /twiggy_genie_v1/
+
+# Personal notes (do not commit)
+walkthrough.md
