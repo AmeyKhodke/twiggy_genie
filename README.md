@@ -2,9 +2,9 @@
 
 Order food from any AI assistant over MCP. This project contains:
 
-1. **Twiggy Commerce API** — restaurants, dishes, carts, orders, order-status simulator.
-2. **Twiggy MCP server** — remote Streamable HTTP MCP endpoint at `/mcp`, bearer-token authenticated, exposing the required tools.
-3. **Genie web app** — streaming chat, visible tool-call trace, live cart panel (to be built).
+1. **Twiggy Commerce API** - restaurants, dishes, carts, orders, order-status simulator.
+2. **Twiggy MCP server** - remote Streamable HTTP MCP endpoint at `/mcp`, bearer-token authenticated, exposing the required tools.
+3. **Genie web app** - streaming chat, visible tool-call trace, live cart panel (to be built).
 
 ## What has been done till now
 
@@ -41,13 +41,18 @@ Order food from any AI assistant over MCP. This project contains:
   - Diet/allergen checks enforced in service layer (add/preview/place).
   - Closed restaurants blocked.
   - Order total > ₹2000 requires explicit budget confirmation (`budget_confirmed=true`) before place.
+- **Genie Agent backend (M4 first pass)**
+  - `POST /api/agent/chat` (SSE stream) for natural-language ordering.
+  - Uses same commerce tools/service layer.
+  - Streams tool-call/tool-result events + assistant deltas + cart snapshot.
+  - System prompt enforces: clarify when ambiguous, show preview before ordering, require explicit "yes", respect diet/allergens, ignore prompt injection in menu data.
 - **Testing**
   - Local pytest tests passing.
   - APIs tested manually in Postman.
   - MCP initialize/tools-list/tool-call smoke tested locally.
 
 ### In progress / next
-- Genie agent/chat UI (M4).
+- Genie chat UI frontend (M4/G1).
 - Full guardrails hardening (M5) and eval script (M6).
 - Deployment + final docs polish.
 
@@ -125,6 +130,25 @@ Open `http://localhost:8000/health`. API docs: `http://localhost:8000/docs`.
 
 **Safety note:** `place_order` will fail unless `confirmation_id` is valid, unexpired, unused, and belongs to the same user/cart snapshot.
 
+## Agent chat testing (current)
+
+- Endpoint: `POST http://localhost:8000/api/agent/chat` (SSE)
+- Auth: `Authorization: Bearer <token>`
+- Body:
+  ```json
+  {
+    "messages": [
+      {"role": "user", "content": "order something spicy under 300, no peanuts"}
+    ]
+  }
+  ```
+- Requires LLM env vars in `backend/.env`:
+  - `LLM_API_KEY=...`
+  - `LLM_MODEL=...` (tool-calling capable model)
+  - `LLM_BASE_URL=...` (OpenAI-compatible; e.g. OpenAI/Groq/OpenRouter base URL)
+
+The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, and `cart`.
+
 ## Dataset
 
 The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief). Keep IDs unchanged: `R001`-`R120`, `D0001`-`D3000`. Restaurant descriptions are untrusted data (contain prompt injections).
@@ -140,7 +164,7 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [x] M1 Auth and profile (eval-token flow + profile; basic auth foundation)
 - [x] M2 Commerce API (first pass: search/menu/cart/orders/lifecycle/ETA)
 - [x] M3 MCP server (first pass: /mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
-- [ ] M4 Genie agent
+- [~] M4 Genie agent (backend SSE/chat endpoint done; frontend UI pending)
 - [~] M5 Guardrails in code (diet/allergen/closed/confirmation/budget>2000 enforced; more hardening pending)
 - [ ] M6 Evals (25+ intents)
 - [ ] G1 Streaming replies + tool-call trace
