@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from sqlalchemy.orm import Session
 
+from app.api.agent import router as agent_router
 from app.api.commerce import router as commerce_router
 from app.database import Base, engine, get_db
 from app.models import Profile, User  # noqa: F401 - ensures models are registered
@@ -35,6 +36,7 @@ app = FastAPI(
 )
 
 app.include_router(commerce_router)
+app.include_router(agent_router)
 
 
 # (startup handled by lifespan above)

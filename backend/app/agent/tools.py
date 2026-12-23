@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.models import User
+from app.schemas.commerce import AddToCartRequest, SearchRestaurantsRequest
+from app.services import commerce_service
+
+
+TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_restaurants",
+            "description": "Search restaurants by query/cuisine/veg/rating/price/ETA in the user's city context.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "city": {"type": "string"},
+                    "cuisine": {"type": "string"},
+                    "veg_only": {"type": "boolean"},
+                    "min_rating": {"type": "number"},
+                    "max_price": {"type": "number"},
+                    "max_eta_minutes": {"type": "integer"},
+                    "limit": {"type": "integer", "default": 10},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_menu",
+            "description": "Get menu for a restaurant by restaurant_id.",
+            "parameters": {
+                "type": "object",
+                "properties": {"restaurant_id": {"type": "string"}},
+                "required": ["restaurant_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_to_cart",
+            "description": "Add a dish to cart. Enforces diet/allergen/closed-restaurant checks.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "dish_id": {"type": "string"},
+                    "quantity": {"type": "integer", "default": 1, "minimum": 1},
+                },
+                "required": ["dish_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "view_cart",
+            "description": "View current cart.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "preview_order",
+            "description": "Preview current cart and get confirmation_id. Must be shown to user before ordering.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "place_order",
+            "description": "Place order using confirmation_id from preview_order. Only after explicit user confirmation.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "confirmation_id": {"type": "string"},
+                    "budget_confirmed": {"type": "boolean", "default": False},
+                },
+                "required": ["confirmation_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "track_order",
+            "description": "Track order status by order_id.",
+            "parameters": {
+                "type": "object",
+                "properties": {"order_id": {"type": "string"}},
+                "required": ["order_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_order",
+            "description": "Cancel order by order_id (only while PLACED).",
+            "parameters": {
+                "type": "object",
+                "properties": {"order_id": {"type": "string"}},
+                "required": ["order_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
+
+def execute_tool(db: Session, user: User, name: str, arguments: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
+    if name == "search_restaurants":
+        req = SearchRestaurantsRequest(**arguments)
+        return commerce_service.search_restaurants(db, user, req)
+    if name == "get_menu":
+        return commerce_service.get_menu(db, arguments["restaurant_id"], user)
+    if name == "add_to_cart":
+        req = AddToCartRequest(**arguments)
+        return commerce_service.add_to_cart(db, user, req)
+    if name == "view_cart":
+        return commerce_service.view_cart(db, user)
+    if name == "preview_order":
+        return commerce_service.preview_order(db, user)
+    if name == "place_order":
+        return commerce_service.place_order(db, user, arguments["confirmation_id"], bool(arguments.get("budget_confirmed", False)))
+    if name == "track_order":
+        return commerce_service.get_order(db, user, arguments["order_id"])
+    if name == "cancel_order":
+        return commerce_service.cancel_order(db, user, arguments["order_id"])
+    raise ValueError(f"Unknown tool: {name}")
