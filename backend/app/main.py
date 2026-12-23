@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+import os
+
 from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from app.api.agent import router as agent_router
@@ -35,6 +38,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(dict.fromkeys([
+        _frontend_url,
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+    ])),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(commerce_router)
 app.include_router(agent_router)
 
@@ -45,6 +62,13 @@ app.include_router(agent_router)
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "service": "twiggy-genie", "version": "0.1.0"}
+
+
+@app.get("/v1/models")
+def models() -> dict:
+    """OpenAI-compatible model listing (used by LLM health checks)."""
+    model = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
+    return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "twiggy-genie"}]}
 
 
 @app.post("/api/eval/token", response_model=TokenResponse)

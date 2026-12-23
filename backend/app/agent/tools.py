@@ -14,7 +14,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search_restaurants",
-            "description": "Search restaurants by query/cuisine/veg/rating/price/ETA in the user's city context.",
+            "description": (
+                "Search restaurants in user's city by name/cuisine query, veg_only, rating, "
+                "max_price, max_eta_minutes. Query matches restaurant name/cuisine, NOT dish names; "
+                "use get_menu for dishes. Cuisines: North Indian, South Indian, Biryani, Chinese, "
+                "Seafood, Desserts, Street Food, Healthy."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -48,7 +53,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "add_to_cart",
-            "description": "Add a dish to cart. Enforces diet/allergen/closed-restaurant checks.",
+            "description": "Add dish by exact dish_id (D####) from get_menu. Enforces diet/allergen checks.",
             "parameters": {
                 "type": "object",
                 "properties": {

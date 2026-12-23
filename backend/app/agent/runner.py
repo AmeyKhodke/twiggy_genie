@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import threading
+import time
 from typing import Any, Iterator
 
 import httpx
@@ -39,6 +42,67 @@ def _profile_context(db: Session, user: User) -> str:
     )
 
 
+def _parse_duration(value: str | None) -> float:
+    """Parse Groq rate-limit reset strings like '615ms', '3.2s', '1m5s'."""
+    if not value:
+        return 0.0
+    total = 0.0
+    for num, unit in re.findall(r"([\d.]+)\s*(ms|s|m|h)", value.lower()):
+        factor = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}[unit]
+        total += float(num) * factor
+    return total
+
+
+class _RateLimiter:
+    """Pace LLM calls using Groq rate-limit headers to avoid 429 bursts."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._next_allowed = 0.0
+        self._min_spacing = 0.75
+
+    def wait(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            delay = max(0.0, self._next_allowed - now)
+            self._next_allowed = max(self._next_allowed, now) + self._min_spacing
+        if delay > 0:
+            time.sleep(delay)
+
+    def note_response(self, resp: httpx.Response) -> None:
+        rem = resp.headers.get("x-ratelimit-remaining-tokens")
+        reset = resp.headers.get("x-ratelimit-reset-tokens")
+        if rem is None:
+            return
+        try:
+            remaining = float(rem)
+        except ValueError:
+            return
+        if remaining < 1500:
+            pace = min(12.0, max(1.0, _parse_duration(reset)) + 0.5)
+            with self._lock:
+                self._next_allowed = max(self._next_allowed, time.monotonic() + pace)
+
+
+_RATE_LIMITER = _RateLimiter()
+
+
+def _retry_delay(resp: httpx.Response) -> float:
+    retry_after = resp.headers.get("retry-after")
+    if retry_after:
+        try:
+            return min(30.0, float(retry_after) + 0.5)
+        except ValueError:
+            pass
+    match = re.search(r"try again in ([\d.]+)\s*(ms|s|m)", resp.text, re.I)
+    if match:
+        amount = float(match.group(1))
+        unit = match.group(2).lower()
+        seconds = amount / 1000 if unit == "ms" else amount * 60 if unit == "m" else amount
+        return min(30.0, seconds + 0.7)
+    return 4.0
+
+
 def _chat_completion(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
     cfg = _llm_config()
     if not cfg["api_key"] or not cfg["model"]:
@@ -53,11 +117,66 @@ def _chat_completion(messages: list[dict[str, Any]], tools: list[dict[str, Any]]
         "tool_choice": "auto",
         "temperature": 0.2,
     }
+    # Groq gpt-oss models spend tokens on hidden reasoning; keep it short so
+    # the model reliably emits a visible final answer / tool call.
+    if "gpt-oss" in str(cfg["model"]).lower():
+        payload["reasoning_effort"] = os.getenv("LLM_REASONING_EFFORT", "low")
     with httpx.Client(timeout=60.0) as client:
-        resp = client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"LLM error {resp.status_code}: {resp.text[:500]}")
-        return resp.json()
+        for attempt in range(4):
+            _RATE_LIMITER.wait()
+            resp = client.post(url, headers=headers, json=payload)
+            _RATE_LIMITER.note_response(resp)
+            if resp.status_code == 429 and attempt < 3:
+                # Honor Groq's exact "try again in Xs" / retry-after hint.
+                time.sleep(_retry_delay(resp))
+                continue
+            if resp.status_code >= 400:
+                raise RuntimeError(f"LLM error {resp.status_code}: {resp.text[:500]}")
+            return resp.json()
+        raise RuntimeError("LLM error 429: rate limit exceeded after retries")
+
+
+def _compact_for_llm(name: str, result: Any) -> str:
+    """Send a token-efficient version of tool results to the LLM.
+
+    Full JSON is still emitted in the SSE tool_result event for the UI trace.
+    """
+    try:
+        if name == "search_restaurants" and isinstance(result, list):
+            lines = [
+                "|".join([
+                    str(r.get("id")),
+                    str(r.get("name")),
+                    str(r.get("cuisine")),
+                    str(r.get("rating")),
+                    f"eta={r.get('eta_minutes')}",
+                    f"open={r.get('is_open')}",
+                    str(r.get("description") or "")[:100],
+                ])
+                for r in result[:5]
+            ]
+            return "\n".join(lines) or "No restaurants matched."
+        if name == "get_menu" and isinstance(result, dict):
+            r = result.get("restaurant") or {}
+            head = "|".join([
+                "RESTAURANT", str(r.get("id")), str(r.get("name")),
+                str(r.get("cuisine")), str(r.get("rating")),
+                f"open={r.get('is_open')}", f"eta={r.get('eta_minutes')}",
+                str(r.get("description") or "")[:160],
+            ])
+            dish_lines = [
+                "|".join([
+                    str(d.get("id")), str(d.get("name")), str(d.get("price")),
+                    str(d.get("veg_type")), f"allergens={d.get('allergens')}",
+                    f"jain={d.get('jain_friendly')}", f"prep={d.get('prep_minutes')}",
+                    f"spice={d.get('spice_level')}",
+                ])
+                for d in result.get("dishes", [])
+            ]
+            return head + "\nDISH_ID|NAME|PRICE|VEG|ALLERGENS|JAIN|PREP|SPICE\n" + "\n".join(dish_lines)
+        return json.dumps(result, ensure_ascii=False, default=str)[:4000]
+    except Exception:
+        return json.dumps(result, ensure_ascii=False, default=str)[:4000]
 
 
 def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> Iterator[str]:
@@ -75,12 +194,13 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "system", "content": _profile_context(db, user)},
     ]
-    # include only user/assistant text messages from client
-    for m in messages:
-        role = m.get("role")
-        content = m.get("content")
-        if role in {"user", "assistant"} and isinstance(content, str):
-            llm_messages.append({"role": role, "content": content})
+    # include only user/assistant text messages from client (bounded history)
+    history = [
+        {"role": m["role"], "content": m["content"][:600]}
+        for m in messages
+        if m.get("role") in {"user", "assistant"} and isinstance(m.get("content"), str)
+    ][-4:]
+    llm_messages.extend(history)
 
     yield _sse({"type": "status", "message": "Thinking..."})
 
@@ -95,7 +215,7 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
                 # append assistant message with tool calls
                 llm_messages.append({
                     "role": "assistant",
-                    "content": content,
+                    "content": content or "",
                     "tool_calls": tool_calls,
                 })
                 for tc in tool_calls:
@@ -113,7 +233,7 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
                             "role": "tool",
                             "tool_call_id": tc.get("id"),
                             "name": name,
-                            "content": json.dumps(result, ensure_ascii=False, default=str),
+                            "content": _compact_for_llm(name, result),
                         })
                     except Exception as e:
                         err = {"error": str(e)}

@@ -4,7 +4,7 @@ Order food from any AI assistant over MCP. This project contains:
 
 1. **Twiggy Commerce API** - restaurants, dishes, carts, orders, order-status simulator.
 2. **Twiggy MCP server** - remote Streamable HTTP MCP endpoint at `/mcp`, bearer-token authenticated, exposing the required tools.
-3. **Genie web app** - streaming chat, visible tool-call trace, live cart panel (to be built).
+3. **Genie web app** - streaming chat, visible tool-call trace, live cart panel.
 
 ## What has been done till now
 
@@ -46,13 +46,20 @@ Order food from any AI assistant over MCP. This project contains:
   - Uses same commerce tools/service layer.
   - Streams tool-call/tool-result events + assistant deltas + cart snapshot.
   - System prompt enforces: clarify when ambiguous, show preview before ordering, require explicit "yes", respect diet/allergens, ignore prompt injection in menu data.
+- **Genie web app (M4/G1 first pass)**
+  - Vite + React UI at `http://localhost:5173`.
+  - Session onboarding: diet, allergens, city, budget -> `POST /api/eval/token`.
+  - Streaming chat over SSE (`POST /api/agent/chat`) with live assistant deltas.
+  - Visible tool-call trace (tool name, arguments, success/error result).
+  - Live cart panel with preview, explicit "Yes, place order", order tracking and cancellation.
+  - CORS enabled on backend for the frontend origin.
 - **Testing**
   - Local pytest tests passing.
   - APIs tested manually in Postman.
   - MCP initialize/tools-list/tool-call smoke tested locally.
+  - Frontend production build (`npm run build`) and live SSE/CORS flow verified.
 
 ### In progress / next
-- Genie chat UI frontend (M4/G1).
 - Full guardrails hardening (M5) and eval script (M6).
 - Deployment + final docs polish.
 
@@ -83,11 +90,36 @@ pip install -r requirements.txt
 # 4. seed dataset
 python -m app.seed.seed_data
 
-# 5. run API
+# 5. set LLM env vars in backend/.env (Groq example)
+# LLM_BASE_URL=https://api.groq.com/openai/v1
+# LLM_API_KEY=<your gsk_... key>
+# LLM_MODEL=openai/gpt-oss-20b
+
+# 6. run API
 uvicorn app.main:app --reload
 ```
 
 Open `http://localhost:8000/health`. API docs: `http://localhost:8000/docs`.
+
+### Frontend (Vite + React)
+
+```bash
+cd frontend
+npm install
+npm run dev          # http://localhost:5173
+```
+
+- Optional: copy `frontend/.env.example` to `frontend/.env.local` and set `VITE_API_BASE` if the backend is not on `http://localhost:8000`.
+- `npm run build` produces a static bundle in `frontend/dist/` (deployable to Vercel/Netlify/Cloudflare Pages).
+- No secrets go in the frontend: only the eval bearer token is kept in `sessionStorage`. The LLM key stays in `backend/.env`.
+
+## Genie web app walkthrough
+
+1. Open `http://localhost:5173` and choose diet, city, allergens, and budget -> **Start Genie**.
+   This calls `POST /api/eval/token`, stores the bearer token for the tab, and loads `/api/me` + `/api/cart`.
+2. Chat with Genie (quick prompts or free text). Responses stream via SSE events: `status`, `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `done`.
+3. The **Tool-call trace** column shows each tool invoked with its arguments and result (including blocked guardrail errors).
+4. The **Live cart** column updates from `cart` SSE events. Use **Preview order** to get a `confirmation_id`, then **Yes, place order** (extra confirmation prompt if total > ₹2000). Track status or cancel from the same panel.
 
 ## Postman testing (current)
 
@@ -143,9 +175,12 @@ Open `http://localhost:8000/health`. API docs: `http://localhost:8000/docs`.
   }
   ```
 - Requires LLM env vars in `backend/.env`:
-  - `LLM_API_KEY=...`
-  - `LLM_MODEL=...` (tool-calling capable model)
-  - `LLM_BASE_URL=...` (OpenAI-compatible; e.g. OpenAI/Groq/OpenRouter base URL)
+  - `LLM_API_KEY=...` (your Groq `gsk_...` key — never send it from Postman)
+  - `LLM_MODEL=openai/gpt-oss-20b` (tool-calling model available on Groq; check `GET https://api.groq.com/openai/v1/models` with your key if your account has different models)
+  - `LLM_BASE_URL=https://api.groq.com/openai/v1` (OpenAI-compatible)
+- Restart uvicorn after changing `.env` so the new model is loaded.
+- Groq free-tier rate limits (8,000 TPM): the runner paces requests using `x-ratelimit-*` headers, compacts tool results sent to the LLM, and honors `retry-after` / "try again in Xs" on 429 before retrying.
+- `GET /v1/models` returns the configured model (OpenAI-compatible health check).
 
 The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, and `cart`.
 
@@ -164,10 +199,10 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [x] M1 Auth and profile (eval-token flow + profile; basic auth foundation)
 - [x] M2 Commerce API (first pass: search/menu/cart/orders/lifecycle/ETA)
 - [x] M3 MCP server (first pass: /mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
-- [~] M4 Genie agent (backend SSE/chat endpoint done; frontend UI pending)
+- [x] M4 Genie agent (backend SSE/chat + React web app)
 - [~] M5 Guardrails in code (diet/allergen/closed/confirmation/budget>2000 enforced; more hardening pending)
 - [ ] M6 Evals (25+ intents)
-- [ ] G1 Streaming replies + tool-call trace
+- [x] G1 Streaming replies + tool-call trace
 - [ ] G2 Preference memory
 - [ ] G3 Live order tracking
 - [ ] Bonus features
