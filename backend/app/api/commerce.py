@@ -93,7 +93,7 @@ def place_order(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return commerce_service.place_order(db, current_user, payload.confirmation_id)
+    return commerce_service.place_order(db, current_user, payload.confirmation_id, payload.budget_confirmed)
 
 
 @router.get("/orders/{order_id}", response_model=OrderOut)

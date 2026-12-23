@@ -37,6 +37,10 @@ Order food from any AI assistant over MCP. This project contains:
   - Per-user bearer auth (same token from `/api/eval/token`).
   - 8 required tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
   - Tools call the same commerce service layer (same guardrails + confirmation gate).
+- **Guardrails (M5 hardening started)**
+  - Diet/allergen checks enforced in service layer (add/preview/place).
+  - Closed restaurants blocked.
+  - Order total > ₹2000 requires explicit budget confirmation (`budget_confirmed=true`) before place.
 - **Testing**
   - Local pytest tests passing.
   - APIs tested manually in Postman.
@@ -137,7 +141,7 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [x] M2 Commerce API (first pass: search/menu/cart/orders/lifecycle/ETA)
 - [x] M3 MCP server (first pass: /mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
 - [ ] M4 Genie agent
-- [ ] M5 Guardrails in code (basic checks done; hardening pending)
+- [~] M5 Guardrails in code (diet/allergen/closed/confirmation/budget>2000 enforced; more hardening pending)
 - [ ] M6 Evals (25+ intents)
 - [ ] G1 Streaming replies + tool-call trace
 - [ ] G2 Preference memory

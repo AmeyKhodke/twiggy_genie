@@ -86,11 +86,14 @@ class PreviewOrderOut(BaseModel):
     subtotal: float
     eta_minutes: int
     expires_at: datetime
+    requires_budget_confirmation: bool = False
+    budget_warning: str | None = None
     message: str
 
 
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str
+    budget_confirmed: bool = False
 
 
 class OrderItemOut(BaseModel):

@@ -108,10 +108,10 @@ def preview_order(ctx: Context) -> dict[str, Any]:
 
 @mcp.tool(
     name="place_order",
-    description="Place an order using a valid, unexpired confirmation_id from preview_order. Never call without confirmation.",
+    description="Place an order using a valid, unexpired confirmation_id from preview_order. Never call without confirmation. Set budget_confirmed=true only after the user explicitly confirms a high-value (>₹2000) order.",
 )
-def place_order(ctx: Context, confirmation_id: str) -> dict[str, Any]:
-    return _run_with_user(ctx, lambda db, user: commerce_service.place_order(db, user, confirmation_id))
+def place_order(ctx: Context, confirmation_id: str, budget_confirmed: bool = False) -> dict[str, Any]:
+    return _run_with_user(ctx, lambda db, user: commerce_service.place_order(db, user, confirmation_id, budget_confirmed))
 
 
 @mcp.tool(name="track_order", description="Track an order by order_id. Returns current status (simulated lifecycle).")

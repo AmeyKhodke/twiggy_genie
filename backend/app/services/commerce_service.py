@@ -335,12 +335,23 @@ def preview_order(db: Session, user: User) -> dict:
         )
 
     snapshot = _cart_snapshot(cart)
+    subtotal = float(cart["subtotal"])
+    requires_budget_confirmation = subtotal > 2000
+    budget_warning = None
+    if requires_budget_confirmation:
+        budget_warning = "Order total is above ₹2000. Ask the user to explicitly confirm this high-value order before placing it."
+    if profile.default_budget is not None and subtotal > float(profile.default_budget):
+        budget_warning = (budget_warning + " " if budget_warning else "") + f"Order total exceeds user budget (₹{profile.default_budget:.0f})."
+
+    snapshot["requires_budget_confirmation"] = requires_budget_confirmation
+    snapshot["budget_warning"] = budget_warning
+
     confirmation = OrderPreview(
         user_id=user.id,
         cart_id=UUID(cart["cart_id"]) if cart["cart_id"] else None,
         cart_snapshot_hash=_snapshot_hash(snapshot),
         cart_snapshot_json=snapshot,
-        total=float(cart["subtotal"]),
+        total=subtotal,
         eta_minutes=eta_minutes,
         expires_at=utcnow() + timedelta(minutes=10),
         consumed_at=None,
@@ -358,7 +369,9 @@ def preview_order(db: Session, user: User) -> dict:
         "subtotal": cart["subtotal"],
         "eta_minutes": eta_minutes,
         "expires_at": confirmation.expires_at,
-        "message": "Preview created. Ask the user to confirm with 'yes' before placing the order.",
+        "requires_budget_confirmation": requires_budget_confirmation,
+        "budget_warning": budget_warning,
+        "message": budget_warning or "Preview created. Ask the user to confirm with 'yes' before placing the order.",
     }
 
 
@@ -403,7 +416,7 @@ def _advance_order_status_if_due(db: Session, order: Order) -> Order:
     return order
 
 
-def place_order(db: Session, user: User, confirmation_id: str) -> dict:
+def place_order(db: Session, user: User, confirmation_id: str, budget_confirmed: bool = False) -> dict:
     try:
         conf_uuid = UUID(confirmation_id)
     except ValueError as exc:
@@ -422,10 +435,20 @@ def place_order(db: Session, user: User, confirmation_id: str) -> dict:
         raise HTTPException(status_code=400, detail="Cart is empty")
 
     snapshot = _cart_snapshot(cart)
+    # Preserve budget flags stored at preview time.
+    preview_snapshot = confirmation.cart_snapshot_json or {}
+    snapshot["requires_budget_confirmation"] = bool(preview_snapshot.get("requires_budget_confirmation"))
+    snapshot["budget_warning"] = preview_snapshot.get("budget_warning")
     if _snapshot_hash(snapshot) != confirmation.cart_snapshot_hash:
         raise HTTPException(status_code=400, detail="Cart changed after preview. Please preview again.")
     if round(float(cart["subtotal"]), 2) != round(float(confirmation.total), 2):
         raise HTTPException(status_code=400, detail="Cart total changed after preview. Please preview again.")
+
+    if snapshot["requires_budget_confirmation"] and not budget_confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="Order total is above ₹2000. Explicit budget confirmation is required before placing this order.",
+        )
 
     restaurant = db.get(Restaurant, cart["restaurant_id"])
     if not restaurant:
