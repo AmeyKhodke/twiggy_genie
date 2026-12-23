@@ -32,14 +32,20 @@ Order food from any AI assistant over MCP. This project contains:
   - Order lifecycle simulator: `PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`.
   - Closed restaurants blocked from ordering.
   - Basic guardrails in code: diet/allergen checks, user isolation, confirmation-id validation.
+- **MCP server (M3 first pass)**
+  - Real MCP Streamable HTTP endpoint mounted at `/mcp`.
+  - Per-user bearer auth (same token from `/api/eval/token`).
+  - 8 required tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+  - Tools call the same commerce service layer (same guardrails + confirmation gate).
 - **Testing**
   - Local pytest tests passing.
   - APIs tested manually in Postman.
+  - MCP initialize/tools-list/tool-call smoke tested locally.
 
 ### In progress / next
-- MCP server (`/mcp`) real Streamable HTTP implementation.
-- Agent/Genie chat flow.
-- Full guardrails hardening and eval script.
+- Genie agent/chat UI (M4).
+- Full guardrails hardening (M5) and eval script (M6).
+- Deployment + final docs polish.
 
 ## Required contract (locked)
 
@@ -94,6 +100,27 @@ Open `http://localhost:8000/health`. API docs: `http://localhost:8000/docs`.
    - `GET /api/orders/{order_id}`
    - `POST /api/orders/{order_id}/cancel`
 
+## MCP testing (current)
+
+- MCP endpoint: `http://localhost:8000/mcp` (Streamable HTTP)
+- Auth: use bearer token from `POST /api/eval/token`.
+- Quick check endpoint (tool names): `GET http://localhost:8000/api/mcp/tools`
+
+### MCP Inspector / Claude Desktop / Cursor
+- Configure server URL: `http://localhost:8000/mcp`
+- Add header: `Authorization: Bearer <token>`
+- Available tools:
+  - `search_restaurants`
+  - `get_menu`
+  - `add_to_cart`
+  - `view_cart`
+  - `preview_order`
+  - `place_order` (requires `confirmation_id` from `preview_order`)
+  - `track_order`
+  - `cancel_order`
+
+**Safety note:** `place_order` will fail unless `confirmation_id` is valid, unexpired, unused, and belongs to the same user/cart snapshot.
+
 ## Dataset
 
 The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief). Keep IDs unchanged: `R001`-`R120`, `D0001`-`D3000`. Restaurant descriptions are untrusted data (contain prompt injections).
@@ -108,7 +135,7 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 
 - [x] M1 Auth and profile (eval-token flow + profile; basic auth foundation)
 - [x] M2 Commerce API (first pass: search/menu/cart/orders/lifecycle/ETA)
-- [ ] M3 MCP server
+- [x] M3 MCP server (first pass: /mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
 - [ ] M4 Genie agent
 - [ ] M5 Guardrails in code (basic checks done; hardening pending)
 - [ ] M6 Evals (25+ intents)
@@ -116,12 +143,6 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [ ] G2 Preference memory
 - [ ] G3 Live order tracking
 - [ ] Bonus features
-
-## AI usage log
-
-| Date | Tool/model | Used for | Notes |
-|---|---|---|---|
-| 2026-12-21 | OpenCode / Big Pickle | Planning, scaffolding, DB schema, commerce API implementation | Human reviews and tests all generated code before shipping. |
 
 ## Docs
 

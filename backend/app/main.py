@@ -1,6 +1,8 @@
 """FastAPI entrypoint for Twiggy Genie."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI
 from sqlalchemy.orm import Session
 
@@ -9,23 +11,33 @@ from app.database import Base, engine, get_db
 from app.models import Profile, User  # noqa: F401 - ensures models are registered
 import app.models  # noqa: F401
 from app.core.security import get_current_user
+from app.mcp.server import mcp_http_app, mcp_lifespan_context
 from app.schemas.auth import EvalProfileRequest, ProfileResponse, TokenResponse
 from app.services.auth_service import create_eval_user_and_token
+
+mcp_asgi_app = mcp_http_app()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Dev convenience: create tables if they don't exist.
+    Base.metadata.create_all(bind=engine)
+    # Start MCP session manager (required by streamable HTTP app).
+    async with mcp_lifespan_context():
+        yield
+
 
 app = FastAPI(
     title="Twiggy Genie API",
     version="0.1.0",
     description="Commerce API + MCP server for Twiggy Genie.",
+    lifespan=lifespan,
 )
 
 app.include_router(commerce_router)
 
 
-@app.on_event("startup")
-def on_startup() -> None:
-    # Dev convenience: create tables if they don't exist.
-    # For production, prefer Alembic migrations.
-    Base.metadata.create_all(bind=engine)
+# (startup handled by lifespan above)
 
 
 @app.get("/health")
@@ -67,15 +79,9 @@ def me(current_user: User = Depends(get_current_user), db: Session = Depends(get
     )
 
 
-@app.api_route("/mcp", methods=["GET", "POST"])
-def mcp_placeholder() -> dict:
-    """Reserved required MCP endpoint. Streamable HTTP server replaces this."""
-    return {"status": "stub", "detail": "MCP Streamable HTTP server not wired yet"}
-
-
-@app.get("/mcp/tools")
+@app.get("/api/mcp/tools")
 def mcp_tools() -> list[str]:
-    """Lock required tool names for the eval harness / documentation."""
+    """Required tool names (also exposed by the MCP server)."""
     return [
         "search_restaurants",
         "get_menu",
@@ -86,3 +92,7 @@ def mcp_tools() -> list[str]:
         "track_order",
         "cancel_order",
     ]
+
+
+# Mount real MCP Streamable HTTP app at /mcp (required path).
+app.mount("/mcp", mcp_asgi_app)

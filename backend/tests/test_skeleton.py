@@ -12,7 +12,7 @@ def test_health():
 
 
 def test_required_mcp_tool_names_locked():
-    r = client.get("/mcp/tools")
+    r = client.get("/api/mcp/tools")
     assert r.status_code == 200
     assert r.json() == [
         "search_restaurants",
