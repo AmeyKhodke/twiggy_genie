@@ -52,6 +52,7 @@ export default function App() {
 
   // M1 real account + editable profile
   const [authMode, setAuthMode] = useState('eval'); // eval | signup | login
+  const [authNotice, setAuthNotice] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [address, setAddress] = useState('');
@@ -159,6 +160,7 @@ export default function App() {
 
   async function startSession() {
     setError('');
+    setAuthNotice('');
     setStarting(true);
     try {
       const allergenList = allergens
@@ -192,12 +194,12 @@ export default function App() {
   async function handleAuthSubmit(e) {
     e?.preventDefault();
     setError('');
+    setAuthNotice('');
     setStarting(true);
     try {
-      let res;
       if (authMode === 'signup') {
         const allergenList = allergens.split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
-        res = await signup({
+        await signup({
           email: email.trim(),
           password,
           diet,
@@ -206,9 +208,12 @@ export default function App() {
           address_text: address.trim(),
           default_budget: Number(budget) || 500,
         });
-      } else {
-        res = await login(email.trim(), password);
+        setPassword('');
+        setAuthMode('login');
+        setAuthNotice('Account created! Please log in with your email and password.');
+        return;
       }
+      const res = await login(email.trim(), password);
       sessionStorage.setItem('twiggy_token', res.token);
       setToken(res.token);
       setPassword('');
@@ -530,7 +535,7 @@ export default function App() {
                   key={mode}
                   type="button"
                   className={`auth-tab ${authMode === mode ? 'active' : ''}`}
-                  onClick={() => { setAuthMode(mode); setError(''); }}
+                  onClick={() => { setAuthMode(mode); setError(''); setAuthNotice(''); }}
                 >
                   {label}
                 </button>
@@ -624,6 +629,7 @@ export default function App() {
                   ? 'Working...'
                   : authMode === 'eval' ? 'Start Genie →' : authMode === 'signup' ? 'Create account →' : 'Log in →'}
               </button>
+              {authNotice && <p className="success-box">{authNotice}</p>}
               {error && <p className="error-box">{error}</p>}
             </form>
           </div>

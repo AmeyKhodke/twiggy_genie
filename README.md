@@ -193,6 +193,17 @@ npm run dev          # http://localhost:5173
 ### MCP Inspector / Claude Desktop / Cursor
 - Configure server URL: `http://localhost:8000/mcp` (or your deployed HTTPS URL + `/mcp`)
 - Add header: `Authorization: Bearer <token>`
+- Cursor (`.cursor/mcp.json`) / Claude Desktop (`claude_desktop_config.json`) config:
+  ```json
+  {
+    "mcpServers": {
+      "twiggy-genie": {
+        "url": "https://<backend>.onrender.com/mcp",
+        "headers": { "Authorization": "Bearer <token from POST /api/eval/token>" }
+      }
+    }
+  }
+  ```
 - Available tools (exactly 8):
   - `search_restaurants`
   - `get_menu`

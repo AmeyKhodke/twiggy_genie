@@ -23,14 +23,14 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string"},
-                    "city": {"type": "string"},
-                    "cuisine": {"type": "string"},
-                    "veg_only": {"type": "boolean"},
-                    "min_rating": {"type": "number"},
-                    "max_price": {"type": "number"},
-                    "max_eta_minutes": {"type": "integer"},
-                    "limit": {"type": "integer", "default": 10},
+                    "query": {"type": ["string", "null"]},
+                    "city": {"type": ["string", "null"]},
+                    "cuisine": {"type": ["string", "null"]},
+                    "veg_only": {"type": ["boolean", "null"]},
+                    "min_rating": {"type": ["number", "null"]},
+                    "max_price": {"type": ["number", "null"]},
+                    "max_eta_minutes": {"type": ["integer", "null"]},
+                    "limit": {"type": ["integer", "null"], "default": 10},
                 },
                 "additionalProperties": False,
             },
@@ -58,7 +58,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "dish_id": {"type": "string"},
-                    "quantity": {"type": "integer", "default": 1, "minimum": 1, "maximum": 20},
+                    "quantity": {"type": ["integer", "null"], "default": 1, "minimum": 1, "maximum": 20},
                 },
                 "required": ["dish_id"],
                 "additionalProperties": False,
@@ -80,7 +80,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "description": "Preview current cart and get confirmation_id + ETA. Must be shown before ordering. Pass max_eta_minutes if user gave a delivery-time limit.",
             "parameters": {
                 "type": "object",
-                "properties": {"max_eta_minutes": {"type": "integer"}},
+                "properties": {"max_eta_minutes": {"type": ["integer", "null"]}},
                 "additionalProperties": False,
             },
         },
@@ -94,8 +94,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "confirmation_id": {"type": "string"},
-                    "budget_confirmed": {"type": "boolean", "default": False},
-                    "max_eta_minutes": {"type": "integer"},
+                    "budget_confirmed": {"type": ["boolean", "null"], "default": False},
+                    "max_eta_minutes": {"type": ["integer", "null"]},
                 },
                 "required": ["confirmation_id"],
                 "additionalProperties": False,
@@ -208,33 +208,34 @@ PREFERENCE_TOOL_DEFINITIONS: list[dict[str, Any]] = [
 
 
 def execute_tool(db: Session, user: User, name: str, arguments: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
+    args = {k: v for k, v in (arguments or {}).items() if v is not None}
     if name == "get_preferences":
         return {"preferences": pref_service.get_preferences(db, user)}
     if name == "remember_preference":
-        return pref_service.set_preference(db, user, arguments["key"], arguments["value"], source="explicit")
+        return pref_service.set_preference(db, user, args["key"], (arguments or {}).get("value"), source="explicit")
     if name == "forget_preference":
-        return pref_service.delete_preference(db, user, arguments["key"])
+        return pref_service.delete_preference(db, user, args["key"])
     if name == "search_restaurants":
-        req = SearchRestaurantsRequest(**(pref_service.apply_search_defaults(db, user, arguments)))
+        req = SearchRestaurantsRequest(**(pref_service.apply_search_defaults(db, user, args)))
         return commerce_service.search_restaurants(db, user, req)
     if name == "get_menu":
-        return commerce_service.get_menu(db, arguments["restaurant_id"], user)
+        return commerce_service.get_menu(db, args["restaurant_id"], user)
     if name == "add_to_cart":
-        req = AddToCartRequest(**arguments)
+        req = AddToCartRequest(**args)
         return commerce_service.add_to_cart(db, user, req)
     if name == "update_cart_item":
-        req = UpdateCartItemRequest(**arguments)
+        req = UpdateCartItemRequest(**args)
         return commerce_service.update_cart_item(db, user, req)
     if name == "clear_cart":
         return commerce_service.clear_cart(db, user)
     if name == "view_cart":
         return commerce_service.view_cart(db, user)
     if name == "preview_order":
-        return commerce_service.preview_order(db, user, arguments.get("max_eta_minutes"))
+        return commerce_service.preview_order(db, user, args.get("max_eta_minutes"))
     if name == "place_order":
-        return commerce_service.place_order(db, user, arguments["confirmation_id"], bool(arguments.get("budget_confirmed", False)), arguments.get("max_eta_minutes"))
+        return commerce_service.place_order(db, user, args["confirmation_id"], bool(args.get("budget_confirmed", False)), args.get("max_eta_minutes"))
     if name == "track_order":
-        return commerce_service.get_order(db, user, arguments["order_id"])
+        return commerce_service.get_order(db, user, args["order_id"])
     if name == "cancel_order":
-        return commerce_service.cancel_order(db, user, arguments["order_id"])
+        return commerce_service.cancel_order(db, user, args["order_id"])
     raise ValueError(f"Unknown tool: {name}")
