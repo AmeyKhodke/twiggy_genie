@@ -37,10 +37,14 @@ Order food from any AI assistant over MCP. This project contains:
   - Per-user bearer auth (same token from `/api/eval/token`).
   - 8 required tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
   - Tools call the same commerce service layer (same guardrails + confirmation gate).
-- **Guardrails (M5 hardening started)**
-  - Diet/allergen checks enforced in service layer (add/preview/place).
-  - Closed restaurants blocked.
-  - Order total > ₹2000 requires explicit budget confirmation (`budget_confirmed=true`) before place.
+- **Guardrails (M5 hardened, code-enforced)**
+  - Diet/allergen checks enforced in service layer (add/preview/place) for `veg`, `jain`, `eggetarian`, `nonveg`.
+  - Closed restaurants blocked (cart/preview/place).
+  - Order total > Rs 2000 **or** over profile budget requires explicit confirmation (`budget_confirmed=true`) before place.
+  - Delivery-time constraint enforced: `preview_order`/`place_order` accept optional `max_eta_minutes` and reject when ETA exceeds it.
+  - Confirmation gate enforced in code/DB: valid, unexpired, unused, same user, cart-snapshot hash match; cart mutation invalidates preview.
+  - `place_order` never succeeds without valid confirmation from `preview_order` (code gate, not prompt-only).
+  - Cancellation restricted to `PLACED` orders; user isolation enforced on cart/order/preview; prompt-injection text treated as untrusted data.
 - **Genie Agent backend (M4 first pass)**
   - `POST /api/agent/chat` (SSE stream) for natural-language ordering.
   - Uses same commerce tools/service layer.
@@ -53,15 +57,23 @@ Order food from any AI assistant over MCP. This project contains:
   - Visible tool-call trace (tool name, arguments, success/error result).
   - Live cart panel with preview, explicit "Yes, place order", order tracking and cancellation.
   - CORS enabled on backend for the frontend origin.
+- **Evals (M6 first pass, expanded)**
+  - Deterministic eval runner: `backend/app/evals/run_evals.py` (35 cases, no LLM required).
+  - Covers: search/menu filters, allergen/diet/jain/eggetarian blocks, closed restaurant block, cart lifecycle, preview/ETA, invalid/used/expired/foreign/cross-user confirmation, cart-mutation invalidation, budget>2000 + profile-budget explicit confirmation, max-ETA enforcement, track/cancel, cancel-after-non-PLACED rejection, auth required, prompt-injection description treated as inert data, tampered-cart allergen revalidation at preview, end-to-end flow, single-restaurant cart constraint, order user isolation, MCP tool-name contract.
+  - Optional live agent smoke: `python -m app.evals.run_evals --agent-smoke` (requires LLM env).
 - **Testing**
   - Local pytest tests passing.
+  - Evals: `35/35` passing.
   - APIs tested manually in Postman.
   - MCP initialize/tools-list/tool-call smoke tested locally.
   - Frontend production build (`npm run build`) and live SSE/CORS flow verified.
 
 ### In progress / next
-- Full guardrails hardening (M5) and eval script (M6).
-- Deployment + final docs polish.
+- M6 agent-level eval cases (ambiguity/clarification/prompt-injection/explicit-yes) + saved eval report artifact.
+- G2 Preference memory.
+- G3 Live order tracking.
+- Integration verification (external MCP client, full 8-tool auth matrix, deployed end-to-end flow).
+- Deployment + final docs/submission.
 
 ## Required contract (locked)
 
@@ -162,6 +174,17 @@ npm run dev          # http://localhost:5173
 
 **Safety note:** `place_order` will fail unless `confirmation_id` is valid, unexpired, unused, and belongs to the same user/cart snapshot.
 
+## Evals
+
+```bash
+cd backend
+.\.venv\Scripts\python.exe -m app.evals.run_evals
+# optional (needs LLM_API_KEY/LLM_MODEL in backend/.env):
+.\.venv\Scripts\python.exe -m app.evals.run_evals --agent-smoke
+```
+
+Current deterministic result: **35/35 passed**.
+
 ## Agent chat testing (current)
 
 - Endpoint: `POST http://localhost:8000/api/agent/chat` (SSE)
@@ -200,8 +223,8 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [x] M2 Commerce API (first pass: search/menu/cart/orders/lifecycle/ETA)
 - [x] M3 MCP server (first pass: /mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
 - [x] M4 Genie agent (backend SSE/chat + React web app)
-- [~] M5 Guardrails in code (diet/allergen/closed/confirmation/budget>2000 enforced; more hardening pending)
-- [ ] M6 Evals (25+ intents)
+- [x] M5 Guardrails hardened in code (diet/allergen/jain/eggetarian, closed restaurant, confirmation gate+expiry+replay+cart-hash invalidation, budget>2000/profile-budget confirmation, max-ETA constraint, cancel restriction, user isolation, prompt-injection-safe handling)
+- [~] M6 Evals (35 deterministic intents/cases passing; optional agent smoke; agent-intent/prompt-injection LLM eval suite still pending)
 - [x] G1 Streaming replies + tool-call trace
 - [ ] G2 Preference memory
 - [ ] G3 Live order tracking

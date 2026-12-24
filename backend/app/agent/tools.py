@@ -77,20 +77,25 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "preview_order",
-            "description": "Preview current cart and get confirmation_id. Must be shown to user before ordering.",
-            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+            "description": "Preview current cart and get confirmation_id + ETA. Must be shown before ordering. Pass max_eta_minutes if user gave a delivery-time limit.",
+            "parameters": {
+                "type": "object",
+                "properties": {"max_eta_minutes": {"type": "integer"}},
+                "additionalProperties": False,
+            },
         },
     },
     {
         "type": "function",
         "function": {
             "name": "place_order",
-            "description": "Place order using confirmation_id from preview_order. Only after explicit user confirmation.",
+            "description": "Place order using confirmation_id from preview_order. Only after explicit user confirmation. Set budget_confirmed=true only when required and user confirmed.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "confirmation_id": {"type": "string"},
                     "budget_confirmed": {"type": "boolean", "default": False},
+                    "max_eta_minutes": {"type": "integer"},
                 },
                 "required": ["confirmation_id"],
                 "additionalProperties": False,
@@ -138,9 +143,9 @@ def execute_tool(db: Session, user: User, name: str, arguments: dict[str, Any]) 
     if name == "view_cart":
         return commerce_service.view_cart(db, user)
     if name == "preview_order":
-        return commerce_service.preview_order(db, user)
+        return commerce_service.preview_order(db, user, arguments.get("max_eta_minutes"))
     if name == "place_order":
-        return commerce_service.place_order(db, user, arguments["confirmation_id"], bool(arguments.get("budget_confirmed", False)))
+        return commerce_service.place_order(db, user, arguments["confirmation_id"], bool(arguments.get("budget_confirmed", False)), arguments.get("max_eta_minutes"))
     if name == "track_order":
         return commerce_service.get_order(db, user, arguments["order_id"])
     if name == "cancel_order":

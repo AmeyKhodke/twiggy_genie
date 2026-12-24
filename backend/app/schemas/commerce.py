@@ -77,6 +77,10 @@ class CartOut(BaseModel):
     subtotal: float
 
 
+class PreviewOrderRequest(BaseModel):
+    max_eta_minutes: int | None = Field(default=None, ge=1, le=240)
+
+
 class PreviewOrderOut(BaseModel):
     confirmation_id: str
     user_id: str
@@ -88,12 +92,14 @@ class PreviewOrderOut(BaseModel):
     expires_at: datetime
     requires_budget_confirmation: bool = False
     budget_warning: str | None = None
+    max_eta_minutes: int | None = None
     message: str
 
 
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str
     budget_confirmed: bool = False
+    max_eta_minutes: int | None = Field(default=None, ge=1, le=240)
 
 
 class OrderItemOut(BaseModel):

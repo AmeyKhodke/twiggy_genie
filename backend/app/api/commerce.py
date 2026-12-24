@@ -10,6 +10,7 @@ from app.schemas.commerce import (
     MenuOut,
     OrderOut,
     PlaceOrderRequest,
+    PreviewOrderRequest,
     PreviewOrderOut,
     RestaurantOut,
     SearchRestaurantsRequest,
@@ -81,10 +82,12 @@ def clear_cart(
 
 @router.post("/orders/preview", response_model=PreviewOrderOut)
 def preview_order(
+    payload: PreviewOrderRequest | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return commerce_service.preview_order(db, current_user)
+    max_eta = payload.max_eta_minutes if payload else None
+    return commerce_service.preview_order(db, current_user, max_eta_minutes=max_eta)
 
 
 @router.post("/orders/place", response_model=OrderOut)
@@ -93,7 +96,7 @@ def place_order(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return commerce_service.place_order(db, current_user, payload.confirmation_id, payload.budget_confirmed)
+    return commerce_service.place_order(db, current_user, payload.confirmation_id, payload.budget_confirmed, payload.max_eta_minutes)
 
 
 @router.get("/orders/{order_id}", response_model=OrderOut)

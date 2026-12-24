@@ -300,7 +300,7 @@ def _snapshot_hash(snapshot: dict) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def preview_order(db: Session, user: User) -> dict:
+def preview_order(db: Session, user: User, max_eta_minutes: int | None = None) -> dict:
     profile = _get_profile(db, user)
     cart = view_cart(db, user)
     if not cart["items"]:
@@ -334,17 +334,26 @@ def preview_order(db: Session, user: User) -> dict:
             rest_lng=restaurant.lng,
         )
 
+    if max_eta_minutes is not None and eta_minutes > max_eta_minutes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Estimated delivery time ({eta_minutes} min) exceeds requested max ETA ({max_eta_minutes} min).",
+        )
+
     snapshot = _cart_snapshot(cart)
     subtotal = float(cart["subtotal"])
     requires_budget_confirmation = subtotal > 2000
     budget_warning = None
     if requires_budget_confirmation:
-        budget_warning = "Order total is above ₹2000. Ask the user to explicitly confirm this high-value order before placing it."
+        budget_warning = "Order total is above Rs 2000. Ask the user to explicitly confirm this high-value order before placing it."
     if profile.default_budget is not None and subtotal > float(profile.default_budget):
-        budget_warning = (budget_warning + " " if budget_warning else "") + f"Order total exceeds user budget (₹{profile.default_budget:.0f})."
+        requires_budget_confirmation = True
+        over = f"Order total (Rs {subtotal:.0f}) exceeds your budget (Rs {float(profile.default_budget):.0f})."
+        budget_warning = (budget_warning + " " if budget_warning else "") + over + " Ask the user to explicitly confirm before placing it."
 
     snapshot["requires_budget_confirmation"] = requires_budget_confirmation
     snapshot["budget_warning"] = budget_warning
+    snapshot["max_eta_minutes"] = max_eta_minutes
 
     confirmation = OrderPreview(
         user_id=user.id,
@@ -371,6 +380,7 @@ def preview_order(db: Session, user: User) -> dict:
         "expires_at": confirmation.expires_at,
         "requires_budget_confirmation": requires_budget_confirmation,
         "budget_warning": budget_warning,
+        "max_eta_minutes": max_eta_minutes,
         "message": budget_warning or "Preview created. Ask the user to confirm with 'yes' before placing the order.",
     }
 
@@ -416,7 +426,7 @@ def _advance_order_status_if_due(db: Session, order: Order) -> Order:
     return order
 
 
-def place_order(db: Session, user: User, confirmation_id: str, budget_confirmed: bool = False) -> dict:
+def place_order(db: Session, user: User, confirmation_id: str, budget_confirmed: bool = False, max_eta_minutes: int | None = None) -> dict:
     try:
         conf_uuid = UUID(confirmation_id)
     except ValueError as exc:
@@ -435,19 +445,24 @@ def place_order(db: Session, user: User, confirmation_id: str, budget_confirmed:
         raise HTTPException(status_code=400, detail="Cart is empty")
 
     snapshot = _cart_snapshot(cart)
-    # Preserve budget flags stored at preview time.
+    # Preserve budget/constraint flags stored at preview time.
     preview_snapshot = confirmation.cart_snapshot_json or {}
     snapshot["requires_budget_confirmation"] = bool(preview_snapshot.get("requires_budget_confirmation"))
     snapshot["budget_warning"] = preview_snapshot.get("budget_warning")
+    snapshot["max_eta_minutes"] = preview_snapshot.get("max_eta_minutes")
     if _snapshot_hash(snapshot) != confirmation.cart_snapshot_hash:
         raise HTTPException(status_code=400, detail="Cart changed after preview. Please preview again.")
     if round(float(cart["subtotal"]), 2) != round(float(confirmation.total), 2):
         raise HTTPException(status_code=400, detail="Cart total changed after preview. Please preview again.")
 
+    requested_max_eta = max_eta_minutes if max_eta_minutes is not None else snapshot.get("max_eta_minutes")
+    if requested_max_eta is not None and confirmation.eta_minutes is not None and confirmation.eta_minutes > int(requested_max_eta):
+        raise HTTPException(status_code=400, detail=f"Estimated delivery time ({confirmation.eta_minutes} min) exceeds requested max ETA ({requested_max_eta} min).")
+
     if snapshot["requires_budget_confirmation"] and not budget_confirmed:
         raise HTTPException(
             status_code=400,
-            detail="Order total is above ₹2000. Explicit budget confirmation is required before placing this order.",
+            detail="Order requires explicit budget confirmation (over Rs 2000 or over your budget). Set budget_confirmed=true only after the user confirms.",
         )
 
     restaurant = db.get(Restaurant, cart["restaurant_id"])
