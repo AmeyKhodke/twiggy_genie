@@ -178,10 +178,10 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
 .columns {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(360px, 1.4fr) minmax(280px, 1fr) minmax(280px, 0.9fr);
+  grid-template-columns: minmax(360px, 1.35fr) minmax(240px, 0.85fr) minmax(320px, 1.05fr);
   gap: 14px;
-  min-height: 560px;
-  height: calc(100vh - 165px);
+  min-height: 600px;
+  height: calc(100vh - 155px);
 }
 
 /* Chat */
@@ -274,7 +274,7 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
 }
 
 /* Cart */
-.cart-items { flex: 1; overflow-y: auto; padding: 12px 14px; }
+.cart-items { min-height: 64px; max-height: 220px; overflow-y: auto; padding: 12px 14px; }
 .cart-item {
   display: flex;
   justify-content: space-between;
@@ -305,7 +305,7 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   gap: 6px;
   font-size: 13px;
 }
-.order-box { background: #f0fdf4; border-color: #bbf7d0; max-height: 280px; overflow-y: auto; }
+.order-box { background: #f0fdf4; border-color: #bbf7d0; }
 .preview-title { font-weight: 700; }
 .warning-box { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 8px; border-radius: 7px; font-size: 12px; }
 .order-actions { display: flex; gap: 8px; margin-top: 4px; }
@@ -343,18 +343,18 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   padding-top: 6px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  max-height: 110px;
+  gap: 4px;
+  max-height: 150px;
   overflow-y: auto;
 }
 .timeline-item { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; }
 .timeline-item .mono { color: var(--muted); }
 
 /* G2 preference memory */
-.side-column { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
-.side-column .cart-card { flex: 1 1 62%; min-height: 0; }
-.side-column .prefs-card { flex: 0 1 38%; min-height: 0; }
-.prefs-list { flex: 1; overflow-y: auto; padding: 8px 14px; }
+.side-column { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; padding-right: 2px; }
+.side-column .cart-card { flex: 0 0 auto; }
+.side-column .prefs-card { flex: 0 0 auto; }
+.prefs-list { min-height: 56px; max-height: 180px; overflow-y: auto; padding: 8px 14px; }
 .pref-item {
   display: flex;
   justify-content: space-between;
