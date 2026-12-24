@@ -6,13 +6,23 @@ import {
   getCart,
   getMe,
   getOrder,
+  getPreferences,
   placeOrder,
   previewOrder,
+  setPreference,
+  deletePreference,
   streamAgentChat,
 } from './api.js';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
 const DIETS = ['veg', 'jain', 'eggetarian', 'nonveg'];
+const PREF_KEYS = [
+  'favorite_cuisine',
+  'spice_preference',
+  'preferred_budget',
+  'max_eta_minutes',
+  'disliked_ingredients',
+];
 const QUICK_PROMPTS = [
   'Suggest a good veg restaurant near me',
   'Show me the menu of Chaat Hub 1',
@@ -50,6 +60,12 @@ export default function App() {
   const [order, setOrder] = useState(null);
   const [cartBusy, setCartBusy] = useState(false);
 
+  // G2 preference memory
+  const [preferences, setPreferences] = useState([]);
+  const [prefKey, setPrefKey] = useState('favorite_cuisine');
+  const [prefValue, setPrefValue] = useState('');
+  const [prefBusy, setPrefBusy] = useState(false);
+
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, busy]);
@@ -66,6 +82,7 @@ export default function App() {
         setCity(p.city || 'Bengaluru');
         setBudget(p.default_budget ? String(p.default_budget) : '');
         setCart(await getCart(token));
+        setPreferences((await getPreferences(token)).preferences || []);
       } catch {
         sessionStorage.removeItem('twiggy_token');
         setToken('');
@@ -93,6 +110,7 @@ export default function App() {
       setToken(res.token);
       setProfile(await getMe(res.token));
       setCart(await getCart(res.token));
+      setPreferences((await getPreferences(res.token)).preferences || []);
       setMessages([]);
       setTrace([]);
       setPreview(null);
@@ -113,6 +131,7 @@ export default function App() {
     setPreview(null);
     setOrder(null);
     setCart({ items: [], subtotal: 0 });
+    setPreferences([]);
     setError('');
   }
 
@@ -163,6 +182,12 @@ export default function App() {
           if ((ev.name === 'place_order' || ev.name === 'cancel_order') && ev.ok) {
             setOrder(ev.result);
           }
+          if (ev.name === 'place_order' && ev.ok) {
+            getPreferences(token).then((p) => setPreferences(p.preferences || [])).catch(() => {});
+          }
+          break;
+        case 'preferences':
+          setPreferences(ev.preferences || []);
           break;
         case 'assistant_delta':
           setMessages((prev) =>
@@ -237,6 +262,7 @@ export default function App() {
       setOrder(placed);
       setPreview(null);
       setCart(await getCart(token));
+      setPreferences((await getPreferences(token)).preferences || []);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -260,11 +286,12 @@ export default function App() {
   }
 
   async function doTrack() {
-    if (!token || !order) return;
+    const orderId = order?.id ?? order?.order_id;
+    if (!token || !orderId) return;
     setCartBusy(true);
     setError('');
     try {
-      setOrder(await getOrder(token, order.order_id));
+      setOrder(await getOrder(token, orderId));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -273,15 +300,54 @@ export default function App() {
   }
 
   async function doCancel() {
-    if (!token || !order) return;
+    const orderId = order?.id ?? order?.order_id;
+    if (!token || !orderId) return;
     setCartBusy(true);
     setError('');
     try {
-      setOrder(await cancelOrder(token, order.order_id));
+      setOrder(await cancelOrder(token, orderId));
     } catch (e) {
       setError(e.message);
     } finally {
       setCartBusy(false);
+    }
+  }
+
+  async function savePreference(e) {
+    e.preventDefault();
+    if (!token || !prefValue.trim()) return;
+    let value;
+    if (prefKey === 'preferred_budget' || prefKey === 'max_eta_minutes') {
+      value = Number(prefValue);
+    } else if (prefKey === 'disliked_ingredients') {
+      value = prefValue.split(',').map((s) => s.trim()).filter(Boolean);
+    } else {
+      value = prefValue.trim();
+    }
+    setPrefBusy(true);
+    setError('');
+    try {
+      await setPreference(token, prefKey, value);
+      setPreferences((await getPreferences(token)).preferences || []);
+      setPrefValue('');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPrefBusy(false);
+    }
+  }
+
+  async function removePreference(key) {
+    if (!token) return;
+    setPrefBusy(true);
+    setError('');
+    try {
+      await deletePreference(token, key);
+      setPreferences((p) => p.filter((x) => x.key !== key));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPrefBusy(false);
     }
   }
 
@@ -482,7 +548,8 @@ export default function App() {
               </div>
             </section>
 
-            {/* Cart & orders */}
+            {/* Cart, orders & preference memory */}
+            <div className="side-column">
             <section className="card cart-card">
               <div className="card-head">
                 <h2>Live cart</h2>
@@ -542,7 +609,7 @@ export default function App() {
 
               {order && (
                 <div className="order-box">
-                  <div className="preview-title">Order {order.order_id}</div>
+                  <div className="preview-title">Order {order.id ?? order.order_id}</div>
                   <div className="order-status">Status: <strong>{order.status}</strong></div>
                   <div className="muted small">ETA {order.eta_minutes} min · {currency(order.total)}</div>
                   <div className="order-actions">
@@ -558,6 +625,57 @@ export default function App() {
                 </div>
               )}
             </section>
+
+            <section className="card prefs-card">
+              <div className="card-head">
+                <h2>Preference memory</h2>
+                <span className="muted small">G2 · persists across sessions</span>
+              </div>
+              <div className="prefs-list">
+                {preferences.length === 0 ? (
+                  <p className="muted empty-hint">
+                    No saved preferences yet. Tell Genie what you like or add one below.
+                  </p>
+                ) : (
+                  preferences.map((p) => (
+                    <div key={p.key} className="pref-item">
+                      <div>
+                        <div className="pref-key">{p.key}</div>
+                        <div className="muted small">{JSON.stringify(p.value)} · {p.source}</div>
+                      </div>
+                      <button
+                        className="btn btn-ghost small-btn"
+                        onClick={() => removePreference(p.key)}
+                        disabled={prefBusy}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+              <form className="pref-form" onSubmit={savePreference}>
+                <select value={prefKey} onChange={(e) => setPrefKey(e.target.value)} disabled={prefBusy}>
+                  {PREF_KEYS.map((k) => (
+                    <option key={k} value={k}>{k}</option>
+                  ))}
+                </select>
+                <input
+                  value={prefValue}
+                  onChange={(e) => setPrefValue(e.target.value)}
+                  placeholder={
+                    prefKey === 'favorite_cuisine' ? 'Biryani' :
+                    prefKey === 'spice_preference' ? 'mild / medium / spicy' :
+                    prefKey === 'disliked_ingredients' ? 'coriander, onion' : '300'
+                  }
+                  disabled={prefBusy}
+                />
+                <button type="submit" className="btn btn-secondary small-btn" disabled={prefBusy || !prefValue.trim()}>
+                  Save
+                </button>
+              </form>
+            </section>
+            </div>
           </div>
         </main>
       )}

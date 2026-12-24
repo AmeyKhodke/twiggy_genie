@@ -56,6 +56,11 @@ class AddToCartRequest(BaseModel):
     quantity: int = Field(default=1, ge=1, le=20)
 
 
+class UpdateCartItemRequest(BaseModel):
+    dish_id: str
+    quantity: int = Field(ge=0, le=20)
+
+
 class CartItemOut(BaseModel):
     dish_id: str
     dish_name: str

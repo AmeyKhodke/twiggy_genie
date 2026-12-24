@@ -146,3 +146,19 @@ class OrderStatusEvent(Base):
     status = Column(String(30), nullable=False)
     note = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class UserPreference(Base):
+    """G2 preference memory: user-scoped, durable, advisory (never weakens safety)."""
+
+    __tablename__ = "user_preferences"
+    __table_args__ = (UniqueConstraint("user_id", "key", name="uq_user_preference_key"),)
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    key = Column(String(50), nullable=False)
+    value = Column(JSONB, nullable=False)
+    source = Column(String(30), nullable=False, default="explicit")
+    confidence = Column(Float, nullable=False, default=1.0)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)

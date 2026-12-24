@@ -15,7 +15,7 @@ Order food from any AI assistant over MCP. This project contains:
   - Required MCP tool names locked.
   - `.env.example` added; secrets are kept in local `.env` (gitignored).
 - **Database (Postgres) + schema**
-  - SQLAlchemy models created (10 tables): `users`, `profiles`, `restaurants`, `dishes`, `carts`, `cart_items`, `order_previews`, `orders`, `order_items`, `order_status_events`.
+  - SQLAlchemy models created (11 tables): `users`, `profiles`, `restaurants`, `dishes`, `carts`, `cart_items`, `order_previews`, `orders`, `order_items`, `order_status_events`, `user_preferences` (G2).
   - DB connection configured via `DATABASE_URL`.
 - **Dataset seeding**
   - Idempotent seed script loads `dataset/twiggy_genie_v1` (120 restaurants, 3000 dishes).
@@ -57,6 +57,15 @@ Order food from any AI assistant over MCP. This project contains:
   - Visible tool-call trace (tool name, arguments, success/error result).
   - Live cart panel with preview, explicit "Yes, place order", order tracking and cancellation.
   - CORS enabled on backend for the frontend origin.
+- **Preference memory (G2 complete)**
+  - Durable, user-scoped `user_preferences` table (11th Postgres table), persisted across turns and sessions for the same bearer token.
+  - REST API: `GET /api/preferences`, `POST /api/preferences`, `DELETE /api/preferences/{key}` (bearer-auth protected, per-user isolation).
+  - Agent tools: `get_preferences`, `remember_preference`, `forget_preference` — kept separate from the 8 MCP tools so `/mcp` still exposes exactly the required tool set.
+  - Allowlisted advisory keys: `favorite_cuisine`, `spice_preference`, `preferred_budget`, `max_eta_minutes`, `favorite_restaurant`, `favorite_dish`, `disliked_ingredients`; every value validated on write.
+  - Protected keys (`diet`, `allergens`, `city`, `address`, `lat`, `lng`) return `400` — memory can never weaken safety profile or backend guardrails.
+  - Order completion infers taste preferences (`inferred_order`, lower confidence); explicit preferences always outrank inferred ones.
+  - Agent context includes remembered preferences; `search_restaurants` only fills soft search defaults (`max_price`, `max_eta_minutes`) when the caller did not specify them.
+  - SSE emits a `preferences` event when chat updates memory; React UI shows a **Preference memory** panel with add/remove controls and live refresh.
 - **Automated evaluations (M6 complete)**
   - Runner: `backend/app/evals/run_evals.py` with shared helpers (`helpers.py`), 40 dataset-intent checks (`intents.py`), and an optional live LLM agent-intent suite (`agent_intents.py`).
   - **86 cases total**: 40 guardrail/service cases (`E01`–`E40`), 40 dataset intent cases (`I01`–`I40` from `dataset/twiggy_genie_v1/intents.json`), and 6 live agent-intent cases (`A01`–`A06`).
@@ -64,14 +73,13 @@ Order food from any AI assistant over MCP. This project contains:
   - Live agent suite (`--agent`) drives `/api/agent/chat` SSE and checks normal ordering, ambiguity/clarification, allergen/diet refusal, prompt injection in tool data, explicit-yes gate, and unauthorized order-placement blocking.
   - Saved pass/fail report artifacts: `backend/eval_reports/eval_report.json` and `backend/eval_reports/eval_report.md` (written on every run unless `--no-report`).
 - **Testing**
-  - Local pytest tests passing (`5 passed`).
+  - Local pytest tests passing (`8 passed`, including 3 G2 preference memory tests).
   - Evals: deterministic `80/80` passing; last full `--agent` run `85/86` (A01 hit an LLM repeated-search loop; duplicate-call protection and a more focused A01 prompt were added, pending live rerun after Groq free-tier daily quota resets).
   - APIs tested manually in Postman.
   - MCP initialize/tools-list/tool-call smoke tested locally.
   - Frontend production build (`npm run build`) and live SSE/CORS flow verified.
 
 ### In progress / next
-- G2 Preference memory.
 - G3 Live order tracking.
 - Integration verification (external MCP client, full 8-tool auth matrix, deployed end-to-end flow).
 - Deployment + final docs/submission.
@@ -129,10 +137,11 @@ npm run dev          # http://localhost:5173
 ## Genie web app walkthrough
 
 1. Open `http://localhost:5173` and choose diet, city, allergens, and budget -> **Start Genie**.
-   This calls `POST /api/eval/token`, stores the bearer token for the tab, and loads `/api/me` + `/api/cart`.
-2. Chat with Genie (quick prompts or free text). Responses stream via SSE events: `status`, `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `done`.
+   This calls `POST /api/eval/token`, stores the bearer token for the tab, and loads `/api/me`, `/api/cart`, and `/api/preferences`.
+2. Chat with Genie (quick prompts or free text). Responses stream via SSE events: `status`, `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, `done`.
 3. The **Tool-call trace** column shows each tool invoked with its arguments and result (including blocked guardrail errors).
 4. The **Live cart** column updates from `cart` SSE events. Use **Preview order** to get a `confirmation_id`, then **Yes, place order** (extra confirmation prompt if total > ₹2000). Track status or cancel from the same panel.
+5. The **Preference memory** panel shows remembered taste preferences (with `source` labels) and lets you add or forget a preference. Tell Genie things like "remember I prefer mild Biryani" or "cap my spend at ₹300" and it persists for that user across sessions; safety fields cannot be changed here.
 
 ## Postman testing (current)
 
@@ -153,6 +162,9 @@ npm run dev          # http://localhost:5173
    - `POST /api/orders/place` (`{"confirmation_id":"<id from preview>"}`)
    - `GET /api/orders/{order_id}`
    - `POST /api/orders/{order_id}/cancel`
+   - `GET /api/preferences`
+   - `POST /api/preferences` (`{"key":"favorite_cuisine","value":"Biryani"}`)
+   - `DELETE /api/preferences/{key}`
 
 ## MCP testing (current)
 
@@ -174,6 +186,21 @@ npm run dev          # http://localhost:5173
   - `cancel_order`
 
 **Safety note:** `place_order` will fail unless `confirmation_id` is valid, unexpired, unused, and belongs to the same user/cart snapshot.
+
+## Preference memory (G2)
+
+Preferences are stored per user in Postgres (`user_preferences`) and survive across chat turns and sessions for the same bearer token.
+
+```bash
+GET    /api/preferences                       # list remembered preferences
+POST   /api/preferences                       # {"key": "favorite_cuisine", "value": "Biryani"}
+DELETE /api/preferences/favorite_cuisine      # forget one key
+```
+
+- Allowed keys: `favorite_cuisine`, `spice_preference`, `preferred_budget`, `max_eta_minutes`, `favorite_restaurant` (`R###`), `favorite_dish` (`D####`), `disliked_ingredients` (list of strings).
+- `diet`, `allergens`, `city`, `address`, `lat`, `lng` are **protected** and return `400` if sent to the preferences API or agent tools — safety always lives in the profile/guardrail layer.
+- Chat memory tools: `get_preferences`, `remember_preference`, `forget_preference`. These are agent-only and are not added to `/mcp` (still exactly 8 MCP tools).
+- Explicit preferences outrank `inferred_order` preferences learned after a confirmed order. Remembered budget/ETA values are only soft defaults for `search_restaurants` when the request does not specify them.
 
 ## Evals (M6)
 
@@ -221,7 +248,7 @@ Notes on dataset quirks handled by the harness:
 - Groq free-tier rate limits (8,000 TPM): the runner paces requests using `x-ratelimit-*` headers, compacts tool results sent to the LLM, and honors `retry-after` / "try again in Xs" on 429 before retrying.
 - `GET /v1/models` returns the configured model (OpenAI-compatible health check).
 
-The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, and `cart`.
+The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, and `preferences`.
 
 ## Dataset
 
@@ -242,7 +269,7 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [x] M5 Guardrails hardened in code (diet/allergen/jain/eggetarian, closed restaurant, confirmation gate+expiry+replay+cart-hash invalidation, budget>2000/profile-budget confirmation, max-ETA constraint, cancel restriction, user isolation, prompt-injection-safe handling)
 - [x] M6 Automated evals (86 cases: 40 guardrail/service + 40 dataset intents + 6 live agent intents; saved JSON/Markdown pass/fail reports; deterministic 80/80 pass, live agent suite 5/6 on last full run with loop fix pending quota reset)
 - [x] G1 Streaming replies + tool-call trace
-- [ ] G2 Preference memory
+- [x] G2 Preference memory (user-scoped durable memory, REST + agent tools, safety-locked allowlist, order inference, UI panel, 3 pytest cases)
 - [ ] G3 Live order tracking
 - [ ] Bonus features
 

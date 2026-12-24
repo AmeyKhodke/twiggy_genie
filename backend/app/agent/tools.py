@@ -5,8 +5,8 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.models import User
-from app.schemas.commerce import AddToCartRequest, SearchRestaurantsRequest
-from app.services import commerce_service
+from app.schemas.commerce import AddToCartRequest, SearchRestaurantsRequest, UpdateCartItemRequest
+from app.services import commerce_service, preferences as pref_service
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -53,12 +53,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "add_to_cart",
-            "description": "Add dish by exact dish_id (D####) from get_menu. Enforces diet/allergen checks.",
+            "description": "Add dish by exact dish_id (D####) from get_menu with positive quantity >= 1. To reduce quantity or remove an item, use update_cart_item or clear_cart.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "dish_id": {"type": "string"},
-                    "quantity": {"type": "integer", "default": 1, "minimum": 1},
+                    "quantity": {"type": "integer", "default": 1, "minimum": 1, "maximum": 20},
                 },
                 "required": ["dish_id"],
                 "additionalProperties": False,
@@ -131,15 +131,102 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 ]
 
 
+# Agent-only cart-edit tools for multi-turn updates (kept separate from TOOL_DEFINITIONS
+# so the MCP server exposes only the 8 required commerce tools).
+CART_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "update_cart_item",
+            "description": "Set exact quantity for a dish already in the cart (quantity=0 removes the item; use e.g. quantity=1 to reduce from 2 to 1). Use exact dish_id from current cart or get_menu.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "dish_id": {"type": "string"},
+                    "quantity": {"type": "integer", "minimum": 0, "maximum": 20},
+                },
+                "required": ["dish_id", "quantity"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "clear_cart",
+            "description": "Remove all items from the user's cart (useful when switching restaurants or starting fresh).",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+]
+
+
+# G2-only agent tools. Kept separate from TOOL_DEFINITIONS so the MCP server
+# continues to expose exactly the 8 required commerce tools.
+PREFERENCE_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_preferences",
+            "description": "Read the user's remembered taste preferences (advisory; never overrides diet/allergens/city).",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember_preference",
+            "description": (
+                "Save a user preference that persists across sessions. Allowed keys: "
+                "favorite_cuisine (North Indian, South Indian, Biryani, Chinese, Seafood, Desserts, Street Food, Healthy), "
+                "spice_preference (mild|medium|spicy), preferred_budget (positive number), "
+                "max_eta_minutes (positive int), favorite_restaurant (R###), favorite_dish (D####), "
+                "disliked_ingredients (list of strings). Never store diet/allergens/city here."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}, "value": {}},
+                "required": ["key", "value"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "forget_preference",
+            "description": "Remove a remembered preference by key.",
+            "parameters": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
+
 def execute_tool(db: Session, user: User, name: str, arguments: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
+    if name == "get_preferences":
+        return {"preferences": pref_service.get_preferences(db, user)}
+    if name == "remember_preference":
+        return pref_service.set_preference(db, user, arguments["key"], arguments["value"], source="explicit")
+    if name == "forget_preference":
+        return pref_service.delete_preference(db, user, arguments["key"])
     if name == "search_restaurants":
-        req = SearchRestaurantsRequest(**arguments)
+        req = SearchRestaurantsRequest(**(pref_service.apply_search_defaults(db, user, arguments)))
         return commerce_service.search_restaurants(db, user, req)
     if name == "get_menu":
         return commerce_service.get_menu(db, arguments["restaurant_id"], user)
     if name == "add_to_cart":
         req = AddToCartRequest(**arguments)
         return commerce_service.add_to_cart(db, user, req)
+    if name == "update_cart_item":
+        req = UpdateCartItemRequest(**arguments)
+        return commerce_service.update_cart_item(db, user, req)
+    if name == "clear_cart":
+        return commerce_service.clear_cart(db, user)
     if name == "view_cart":
         return commerce_service.view_cart(db, user)
     if name == "preview_order":

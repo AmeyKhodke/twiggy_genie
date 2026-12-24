@@ -278,12 +278,45 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
 .warning-box { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 8px; border-radius: 7px; font-size: 12px; }
 .order-actions { display: flex; gap: 8px; margin-top: 4px; }
 
+/* G2 preference memory */
+.side-column { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.side-column .cart-card { flex: 1 1 62%; min-height: 0; }
+.side-column .prefs-card { flex: 0 1 38%; min-height: 0; }
+.prefs-list { flex: 1; overflow-y: auto; padding: 8px 14px; }
+.pref-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12px;
+}
+.pref-key { font-weight: 700; }
+.pref-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+.pref-form select, .pref-form input {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+.pref-form select { flex: 1 1 130px; }
+.pref-form input { flex: 1 1 100px; }
+
 .footer-note { text-align: center; font-size: 11px; color: var(--muted); padding: 4px 0 10px; }
 
 @media (max-width: 1050px) {
   .columns { grid-template-columns: 1fr 1fr; height: auto; }
   .chat-card { grid-column: 1 / -1; height: 60vh; }
-  .trace-card, .cart-card { height: 420px; }
+  .trace-card, .cart-card, .prefs-card { height: 420px; }
+  .side-column { height: auto; }
 }
 @media (max-width: 640px) {
   .columns { grid-template-columns: 1fr; }

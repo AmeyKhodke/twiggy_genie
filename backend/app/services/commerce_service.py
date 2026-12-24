@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Cart, CartItem, Dish, Order, OrderItem, OrderPreview, OrderStatusEvent, Profile, Restaurant, User
-from app.schemas.commerce import AddToCartRequest, SearchRestaurantsRequest
+from app.schemas.commerce import AddToCartRequest, SearchRestaurantsRequest, UpdateCartItemRequest
 from app.utils.geo import estimate_eta_minutes
 
 ACTIVE_ORDER_STATUSES = {"PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"}
@@ -229,9 +229,9 @@ def view_cart(db: Session, user: User) -> dict:
     }
 
 
-def add_to_cart(db: Session, user: User, req: AddToCartRequest) -> dict:
+def _upsert_cart_item(db: Session, user: User, dish_id: str, quantity: int, *, increment: bool) -> dict:
     profile = _get_profile(db, user)
-    dish = db.get(Dish, req.dish_id)
+    dish = db.get(Dish, dish_id)
     if not dish:
         raise HTTPException(status_code=404, detail="Dish not found")
 
@@ -241,7 +241,7 @@ def add_to_cart(db: Session, user: User, req: AddToCartRequest) -> dict:
     if not restaurant.is_open:
         raise HTTPException(status_code=400, detail="Restaurant is closed and cannot take orders")
 
-    # Guardrails in code (basic): diet + allergen check before adding.
+    # Guardrails in code: diet + allergen check before adding/updating.
     _assert_dish_allowed_for_profile(profile, dish)
 
     cart = _get_or_create_cart(db, user)
@@ -255,14 +255,14 @@ def add_to_cart(db: Session, user: User, req: AddToCartRequest) -> dict:
 
     existing = db.scalar(select(CartItem).where(CartItem.cart_id == cart.id, CartItem.dish_id == dish.id))
     if existing:
-        existing.quantity += req.quantity
+        existing.quantity = existing.quantity + quantity if increment else quantity
         existing.unit_price_snapshot = float(dish.price)
     else:
         db.add(
             CartItem(
                 cart_id=cart.id,
                 dish_id=dish.id,
-                quantity=req.quantity,
+                quantity=quantity,
                 unit_price_snapshot=float(dish.price),
             )
         )
@@ -271,6 +271,26 @@ def add_to_cart(db: Session, user: User, req: AddToCartRequest) -> dict:
     cart.updated_at = utcnow()
     db.commit()
     return view_cart(db, user)
+
+
+def add_to_cart(db: Session, user: User, req: AddToCartRequest) -> dict:
+    return _upsert_cart_item(db, user, req.dish_id, req.quantity, increment=True)
+
+
+def update_cart_item(db: Session, user: User, req: UpdateCartItemRequest) -> dict:
+    """Set exact quantity for a dish in the user's cart (quantity=0 removes it)."""
+    if req.quantity <= 0:
+        cart = db.scalar(select(Cart).where(Cart.user_id == user.id))
+        if not cart:
+            return view_cart(db, user)
+        db.query(CartItem).filter(CartItem.cart_id == cart.id, CartItem.dish_id == req.dish_id).delete()
+        remaining = db.scalar(select(func.count()).select_from(CartItem).where(CartItem.cart_id == cart.id)) or 0
+        if remaining == 0:
+            cart.restaurant_id = None
+        cart.updated_at = utcnow()
+        db.commit()
+        return view_cart(db, user)
+    return _upsert_cart_item(db, user, req.dish_id, req.quantity, increment=False)
 
 
 def clear_cart(db: Session, user: User) -> dict:
@@ -517,6 +537,14 @@ def place_order(db: Session, user: User, confirmation_id: str, budget_confirmed:
 
     db.commit()
     db.refresh(order)
+
+    # G2: best-effort taste memory learned from this confirmed order.
+    try:
+        from app.services.preferences import learn_from_order
+        learn_from_order(db, user, order)
+    except Exception:
+        pass
+
     return get_order(db, user, str(order.id))
 
 

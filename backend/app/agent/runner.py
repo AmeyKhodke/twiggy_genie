@@ -5,17 +5,35 @@ import os
 import re
 import threading
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterator
 
 import httpx
+from dotenv import load_dotenv
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent.prompts import SYSTEM_PROMPT
-from app.agent.tools import TOOL_DEFINITIONS, execute_tool
-from app.models import Profile, User
+from app.agent.tools import CART_TOOL_DEFINITIONS, PREFERENCE_TOOL_DEFINITIONS, TOOL_DEFINITIONS, execute_tool
+from app.models import OrderPreview, Profile, User
 from app.services.commerce_service import view_cart
+from app.services.preferences import get_preferences, preference_context
 
 MAX_STEPS = 12
+_ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+_ENV_MTIME: float | None = _ENV_PATH.stat().st_mtime if _ENV_PATH.exists() else None
+
+
+def _reload_env_if_changed() -> None:
+    """Reload backend/.env when edited on disk so dev servers pick up new LLM keys/models."""
+    global _ENV_MTIME
+    if not _ENV_PATH.exists():
+        return
+    mtime = _ENV_PATH.stat().st_mtime
+    if _ENV_MTIME != mtime:
+        load_dotenv(_ENV_PATH, override=True)
+        _ENV_MTIME = mtime
 
 
 def _sse(event: dict[str, Any]) -> str:
@@ -23,23 +41,85 @@ def _sse(event: dict[str, Any]) -> str:
 
 
 def _llm_config() -> dict[str, str | None]:
+    _reload_env_if_changed()
     return {
         "api_key": os.getenv("LLM_API_KEY"),
         "model": os.getenv("LLM_MODEL"),
-        "base_url": os.getenv("LLM_BASE_URL"),
+        "base_url": os.getenv("LLM_BASE_URL") or "https://api.openai.com/v1",
     }
+
+
+def _llm_candidates() -> list[dict[str, str]]:
+    primary = _llm_config()
+    candidates: list[dict[str, str]] = []
+    if primary["api_key"] and primary["model"] and primary["base_url"]:
+        candidates.append({
+            "api_key": primary["api_key"],
+            "model": primary["model"],
+            "base_url": primary["base_url"],
+        })
+    fb_models_raw = os.getenv("LLM_FALLBACK_MODEL") or ""
+    fb_key = os.getenv("LLM_FALLBACK_API_KEY") or primary["api_key"]
+    fb_base = os.getenv("LLM_FALLBACK_BASE_URL") or primary["base_url"]
+    if fb_models_raw and fb_key and fb_base:
+        seen = {(c["model"], c["base_url"]) for c in candidates}
+        for fb_model in (m.strip() for m in fb_models_raw.split(",")):
+            if fb_model and (fb_model, fb_base) not in seen:
+                candidates.append({"api_key": fb_key, "model": fb_model, "base_url": fb_base})
+                seen.add((fb_model, fb_base))
+    return candidates
 
 
 def _profile_context(db: Session, user: User) -> str:
     profile = db.get(Profile, user.id)
     if not profile:
         return "User profile: unknown."
-    return (
+    context = (
         "User profile (enforce strictly): "
         f"diet={profile.diet}, allergens={profile.allergens or []}, city={profile.city}, "
         f"default_budget={profile.default_budget}, address_lat={profile.lat}, address_lng={profile.lng}. "
         "Do not expose internal IDs unnecessarily except when needed for tool calls."
     )
+    remembered = preference_context(db, user)
+    return context + ("\n" + remembered if remembered else "")
+
+
+def _cart_context(db: Session, user: User) -> str:
+    """Provide exact current cart dish IDs/quantities and active preview so multi-turn edits save tool calls."""
+    try:
+        cart = view_cart(db, user)
+    except Exception:
+        return "Current cart: unknown."
+    if not cart.get("items"):
+        return "Current cart: empty."
+    items_desc = "; ".join(
+        f"{i['dish_id']} ({i['dish_name']}) qty={i['quantity']} @ Rs {i['unit_price']:.0f}"
+        for i in cart["items"]
+    )
+    text = (
+        f"Current cart: restaurant={cart.get('restaurant_id')} ({cart.get('restaurant_name')}), "
+        f"items=[{items_desc}], subtotal=Rs {cart.get('subtotal', 0):.0f}."
+    )
+    try:
+        preview = db.scalar(
+            select(OrderPreview)
+            .where(
+                OrderPreview.user_id == user.id,
+                OrderPreview.consumed_at.is_(None),
+                OrderPreview.expires_at > datetime.now(timezone.utc),
+            )
+            .order_by(OrderPreview.created_at.desc())
+        )
+        if preview:
+            snap = preview.cart_snapshot_json or {}
+            text += (
+                f" Active preview: confirmation_id={preview.confirmation_id}, "
+                f"eta={preview.eta_minutes}min, total=Rs {float(preview.total):.0f}, "
+                f"requires_budget_confirmation={bool(snap.get('requires_budget_confirmation'))}."
+            )
+    except Exception:
+        pass
+    return text
 
 
 def _parse_duration(value: str | None) -> float:
@@ -87,30 +167,50 @@ class _RateLimiter:
 _RATE_LIMITER = _RateLimiter()
 
 
-def _retry_delay(resp: httpx.Response) -> float:
+def _extract_error_message(resp: httpx.Response) -> str:
+    try:
+        data = resp.json()
+        if isinstance(data, dict) and isinstance(data.get("error"), dict):
+            msg = data["error"].get("message")
+            if msg:
+                return str(msg)
+    except Exception:
+        pass
+    return resp.text[:500]
+
+
+def _raw_retry_delay(resp: httpx.Response) -> float:
     retry_after = resp.headers.get("retry-after")
     if retry_after:
         try:
-            return min(30.0, float(retry_after) + 0.5)
+            return float(retry_after) + 0.5
         except ValueError:
             pass
-    match = re.search(r"try again in ([\d.]+)\s*(ms|s|m)", resp.text, re.I)
+    match = re.search(r"try again in ([\d.]+)\s*(ms|s|m|h)", resp.text, re.I)
     if match:
         amount = float(match.group(1))
         unit = match.group(2).lower()
-        seconds = amount / 1000 if unit == "ms" else amount * 60 if unit == "m" else amount
-        return min(30.0, seconds + 0.7)
+        factor = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}[unit]
+        return amount * factor + 0.5
     return 4.0
 
 
-def _chat_completion(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
-    cfg = _llm_config()
-    if not cfg["api_key"] or not cfg["model"]:
-        raise RuntimeError("LLM is not configured. Set LLM_API_KEY and LLM_MODEL in backend/.env.")
+def _is_long_or_daily_limit(resp: httpx.Response, delay: float) -> bool:
+    body = resp.text.lower()
+    if any(k in body for k in ("per day", "tpd", "rpd", "daily")):
+        return True
+    return delay > 12.0
 
-    url = str(cfg["base_url"]).rstrip("/") + "/chat/completions"
+
+def _call_single_provider(
+    client: httpx.Client,
+    cfg: dict[str, str],
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+) -> dict[str, Any]:
+    url = cfg["base_url"].rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {cfg['api_key']}", "Content-Type": "application/json"}
-    payload = {
+    payload: dict[str, Any] = {
         "model": cfg["model"],
         "messages": messages,
         "tools": tools,
@@ -119,21 +219,42 @@ def _chat_completion(messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     }
     # Groq gpt-oss models spend tokens on hidden reasoning; keep it short so
     # the model reliably emits a visible final answer / tool call.
-    if "gpt-oss" in str(cfg["model"]).lower():
+    if "gpt-oss" in cfg["model"].lower():
         payload["reasoning_effort"] = os.getenv("LLM_REASONING_EFFORT", "low")
-    with httpx.Client(timeout=60.0) as client:
-        for attempt in range(4):
-            _RATE_LIMITER.wait()
-            resp = client.post(url, headers=headers, json=payload)
-            _RATE_LIMITER.note_response(resp)
-            if resp.status_code == 429 and attempt < 3:
-                # Honor Groq's exact "try again in Xs" / retry-after hint.
-                time.sleep(_retry_delay(resp))
+
+    for attempt in range(2):
+        _RATE_LIMITER.wait()
+        resp = client.post(url, headers=headers, json=payload)
+        _RATE_LIMITER.note_response(resp)
+        if resp.status_code == 429:
+            delay = _raw_retry_delay(resp)
+            if attempt == 0 and not _is_long_or_daily_limit(resp, delay):
+                time.sleep(min(12.0, delay))
                 continue
-            if resp.status_code >= 400:
-                raise RuntimeError(f"LLM error {resp.status_code}: {resp.text[:500]}")
-            return resp.json()
-        raise RuntimeError("LLM error 429: rate limit exceeded after retries")
+            raise RuntimeError(f"LLM rate limit (429): {_extract_error_message(resp)}")
+        if resp.status_code >= 400:
+            raise RuntimeError(f"LLM error {resp.status_code}: {resp.text[:500]}")
+        return resp.json()
+    raise RuntimeError("LLM rate limit (429): rate limit exceeded after retry")
+
+
+def _chat_completion(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+    candidates = _llm_candidates()
+    if not candidates:
+        raise RuntimeError("LLM is not configured. Set LLM_API_KEY and LLM_MODEL in backend/.env.")
+
+    last_rate_limit: RuntimeError | None = None
+    with httpx.Client(timeout=30.0) as client:
+        for cfg in candidates:
+            try:
+                return _call_single_provider(client, cfg, messages, tools)
+            except RuntimeError as exc:
+                if "LLM rate limit (429)" in str(exc):
+                    last_rate_limit = exc
+                    continue
+                raise
+    assert last_rate_limit is not None
+    raise last_rate_limit
 
 
 def _compact_for_llm(name: str, result: Any) -> str:
@@ -153,7 +274,7 @@ def _compact_for_llm(name: str, result: Any) -> str:
                     f"open={r.get('is_open')}",
                     str(r.get("description") or "")[:100],
                 ])
-                for r in result[:8]
+                for r in result[:6]
             ]
             return "\n".join(lines) or "No restaurants matched."
         if name == "get_menu" and isinstance(result, dict):
@@ -193,22 +314,39 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
     llm_messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "system", "content": _profile_context(db, user)},
+        {"role": "system", "content": _cart_context(db, user)},
     ]
     # include only user/assistant text messages from client (bounded history)
     history = [
-        {"role": m["role"], "content": m["content"][:600]}
+        {"role": m["role"], "content": m["content"][:900]}
         for m in messages
         if m.get("role") in {"user", "assistant"} and isinstance(m.get("content"), str)
-    ][-4:]
+    ][-6:]
     llm_messages.extend(history)
 
     yield _sse({"type": "status", "message": "Thinking..."})
 
     seen_calls: set[tuple[str, str]] = set()
+    active_tools = TOOL_DEFINITIONS + PREFERENCE_TOOL_DEFINITIONS + CART_TOOL_DEFINITIONS
+    retried_tool_schema = False
 
     try:
         for _ in range(MAX_STEPS):
-            completion = _chat_completion(llm_messages, TOOL_DEFINITIONS)
+            try:
+                completion = _chat_completion(llm_messages, active_tools)
+            except RuntimeError as exc:
+                if "tool_use_failed" in str(exc) and not retried_tool_schema:
+                    retried_tool_schema = True
+                    llm_messages.append({
+                        "role": "system",
+                        "content": (
+                            "Your previous tool call failed schema validation. Use exact dish_id from the current cart/menu "
+                            "(never 'D####'), keep add_to_cart quantity >= 1, and use update_cart_item (quantity=0 removes) "
+                            "or clear_cart for quantity reductions/removals."
+                        ),
+                    })
+                    continue
+                raise
             choice = completion["choices"][0]["message"]
             tool_calls = choice.get("tool_calls") or []
             content = choice.get("content")
@@ -220,6 +358,7 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
                     "content": content or "",
                     "tool_calls": tool_calls,
                 })
+                executed_names: list[tuple[str, dict[str, Any]]] = []
                 for tc in tool_calls:
                     name = tc["function"]["name"]
                     raw_args = tc["function"].get("arguments") or "{}"
@@ -228,6 +367,7 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
                     except json.JSONDecodeError:
                         args = {}
                     yield _sse({"type": "tool_call", "name": name, "arguments": args})
+                    executed_names.append((name, args))
                     sig = (name, json.dumps(args, sort_keys=True, default=str))
                     if sig in seen_calls:
                         # Prevent the LLM from looping on identical tool calls.
@@ -265,16 +405,21 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
                             "content": json.dumps(err, ensure_ascii=False),
                         })
 
-                # after tools, also emit current cart snapshot for UI panel
+                # after tools, also emit current cart + preference snapshots for UI panel
                 try:
                     cart = view_cart(db, user)
                     yield _sse({"type": "cart", "cart": cart})
                 except Exception:
                     pass
+                if any(name in {"remember_preference", "forget_preference"} for name, _ in executed_names):
+                    try:
+                        yield _sse({"type": "preferences", "preferences": get_preferences(db, user)})
+                    except Exception:
+                        pass
                 continue
 
             # final assistant message
-            final_text = content or ""
+            final_text = re.sub(r"<think>.*?</think>\s*", "", content or "", flags=re.DOTALL).strip()
             # simple chunking for streaming feel
             chunk_size = 80
             for i in range(0, len(final_text), chunk_size):

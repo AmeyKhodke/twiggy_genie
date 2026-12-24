@@ -48,6 +48,14 @@ export const getOrder = (token, orderId) => apiFetch(`/api/orders/${orderId}`, {
 export const cancelOrder = (token, orderId) =>
   apiFetch(`/api/orders/${orderId}/cancel`, { token, method: 'POST' });
 
+export const getPreferences = (token) => apiFetch('/api/preferences', { token });
+
+export const setPreference = (token, key, value) =>
+  apiFetch('/api/preferences', { token, method: 'POST', body: { key, value } });
+
+export const deletePreference = (token, key) =>
+  apiFetch(`/api/preferences/${encodeURIComponent(key)}`, { token, method: 'DELETE' });
+
 /**
  * Stream POST /api/agent/chat (SSE) and invoke onEvent for each parsed data event.
  * Uses fetch + ReadableStream because browser EventSource only supports GET.

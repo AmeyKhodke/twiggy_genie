@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.agent import router as agent_router
 from app.api.commerce import router as commerce_router
+from app.api.preferences import router as preferences_router
 from app.database import Base, engine, get_db
 from app.models import Profile, User  # noqa: F401 - ensures models are registered
 import app.models  # noqa: F401
@@ -54,6 +55,7 @@ app.add_middleware(
 
 app.include_router(commerce_router)
 app.include_router(agent_router)
+app.include_router(preferences_router)
 
 
 # (startup handled by lifespan above)
