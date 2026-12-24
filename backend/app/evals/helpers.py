@@ -1,6 +1,8 @@
 """Shared helpers for deterministic and LLM-backed evaluation suites."""
 from __future__ import annotations
 
+import contextvars
+import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -9,6 +11,26 @@ from fastapi.testclient import TestClient
 from app.database import SessionLocal
 from app.models import Dish, Restaurant
 
+# Commerce tool endpoints exercised by both REST eval cases and the MCP-mapped agent tools.
+TOOL_ENDPOINTS = ("/api/restaurants", "/api/cart", "/api/orders", "/mcp")
+
+_CURRENT_RESULT: contextvars.ContextVar[EvalResult | None] = contextvars.ContextVar(
+    "twiggy_eval_result", default=None
+)
+
+
+class CountingTestClient(TestClient):
+    """TestClient that records requests so eval metrics can count tool calls & guardrail blocks."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.request_log: list[tuple[str, str, int]] = []
+
+    def request(self, method, url, *args, **kwargs):
+        resp = super().request(method, url, *args, **kwargs)
+        self.request_log.append((str(method), str(url), resp.status_code))
+        return resp
+
 
 @dataclass
 class EvalResult:
@@ -16,6 +38,12 @@ class EvalResult:
     name: str
     passed: bool
     detail: str = ""
+    latency_ms: float = 0.0
+    tool_calls: int = 0
+    guardrail_blocks: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    constraint_violations: int = 0
 
 
 def _token(client: TestClient, diet="veg", allergens=None, city="Pune", budget=500) -> str:
@@ -80,11 +108,58 @@ def _find_injection_restaurant() -> Restaurant:
         db.close()
 
 
-def run_case(results: list[EvalResult], case_id: str, name: str, fn: Callable[[], None] | Callable[[], str]) -> None:
+def record_metrics(
+    *,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    constraint_violations: int = 0,
+    tool_calls: int | None = None,
+    guardrail_blocks: int | None = None,
+) -> None:
+    """Attach metrics from an eval case (used by the live agent suite)."""
+    res = _CURRENT_RESULT.get()
+    if res is None:
+        return
+    res.prompt_tokens += prompt_tokens
+    res.completion_tokens += completion_tokens
+    res.constraint_violations += constraint_violations
+    if tool_calls is not None:
+        res.tool_calls = tool_calls
+    if guardrail_blocks is not None:
+        res.guardrail_blocks = guardrail_blocks
+
+
+def run_case(
+    results: list[EvalResult],
+    case_id: str,
+    name: str,
+    fn: Callable[[], None] | Callable[[], str],
+    *,
+    client: CountingTestClient | None = None,
+    agent_metrics: bool = False,
+) -> None:
+    """Run one case, measuring latency, tool calls and guardrail blocks."""
+    res = EvalResult(case_id, name, True)
+    token = _CURRENT_RESULT.set(res)
+    started = time.perf_counter()
+    log_start = len(client.request_log) if client else 0
     try:
         detail = fn() or ""
-        results.append(EvalResult(case_id, name, True, str(detail)))
+        res.detail = str(detail)
+        res.passed = True
         print(f"[PASS] {case_id} {name}")
     except Exception as e:
-        results.append(EvalResult(case_id, name, False, str(e)))
+        res.detail = str(e)
+        res.passed = False
         print(f"[FAIL] {case_id} {name}: {e}")
+    finally:
+        res.latency_ms = round((time.perf_counter() - started) * 1000, 2)
+        if client and not agent_metrics:
+            calls = client.request_log[log_start:]
+            tool_calls = [c for c in calls if c[1].startswith(TOOL_ENDPOINTS) and "/stream" not in c[1]]
+            res.tool_calls = len(tool_calls)
+            res.guardrail_blocks = sum(1 for _, _, status in tool_calls if 400 <= status < 500)
+        if not res.passed:
+            res.constraint_violations += 1
+        results.append(res)
+        _CURRENT_RESULT.reset(token)

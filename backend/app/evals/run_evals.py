@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,7 @@ from app.agent.prompts import SYSTEM_PROMPT
 from app.agent.tools import TOOL_DEFINITIONS
 from app.database import SessionLocal
 from app.evals.helpers import (
+    CountingTestClient,
     EvalResult,
     _auth,
     _find_closed_restaurant,
@@ -36,8 +38,36 @@ from app.main import app
 from app.models import Dish, Restaurant
 
 REPORT_DIR = Path(__file__).resolve().parents[2] / "eval_reports"
+INPUT_COST_PER_1M = float(os.getenv("EVAL_INPUT_COST_PER_1M_USD", "0.10"))
+OUTPUT_COST_PER_1M = float(os.getenv("EVAL_OUTPUT_COST_PER_1M_USD", "0.50"))
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _estimate_cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
+    return (prompt_tokens / 1_000_000) * INPUT_COST_PER_1M + (completion_tokens / 1_000_000) * OUTPUT_COST_PER_1M
+
+
+def _metrics_summary(results: list[EvalResult]) -> dict:
+    total = len(results) or 1
+    passed = sum(1 for r in results if r.passed)
+    prompt_tokens = sum(r.prompt_tokens for r in results)
+    completion_tokens = sum(r.completion_tokens for r in results)
+    return {
+        "task_success": passed,
+        "task_success_rate": round(passed / total, 4),
+        "total_cases": len(results),
+        "constraint_violations": sum(r.constraint_violations for r in results),
+        "guardrail_blocks": sum(r.guardrail_blocks for r in results),
+        "avg_tool_calls": round(sum(r.tool_calls for r in results) / total, 2),
+        "avg_latency_ms": round(sum(r.latency_ms for r in results) / total, 1),
+        "total_latency_ms": round(sum(r.latency_ms for r in results), 1),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "estimated_cost_usd": round(_estimate_cost_usd(prompt_tokens, completion_tokens), 6),
+        "cost_rates_usd_per_1m": {"input": INPUT_COST_PER_1M, "output": OUTPUT_COST_PER_1M},
+    }
 
 
 def build_cases(client: TestClient) -> list[tuple[str, str, Callable[[], None]]]:
@@ -553,6 +583,7 @@ def write_report(results: list[EvalResult], report_dir: Path = REPORT_DIR) -> tu
                 for cat in sorted({_category(r.id) for r in results})
             },
         },
+        "metrics": _metrics_summary(results),
         "cases": [
             {
                 "id": r.id,
@@ -560,6 +591,13 @@ def write_report(results: list[EvalResult], report_dir: Path = REPORT_DIR) -> tu
                 "name": r.name,
                 "passed": r.passed,
                 "detail": r.detail,
+                "latency_ms": r.latency_ms,
+                "tool_calls": r.tool_calls,
+                "guardrail_blocks": r.guardrail_blocks,
+                "constraint_violations": r.constraint_violations,
+                "prompt_tokens": r.prompt_tokens,
+                "completion_tokens": r.completion_tokens,
+                "estimated_cost_usd": round(_estimate_cost_usd(r.prompt_tokens, r.completion_tokens), 6),
             }
             for r in results
         ],
@@ -578,16 +616,33 @@ def write_report(results: list[EvalResult], report_dir: Path = REPORT_DIR) -> tu
     ]
     for cat, counts in payload["summary"]["by_category"].items():
         lines.append(f"| {cat} | {counts['passed']} | {counts['failed']} | {counts['total']} |")
+
+    m = payload["metrics"]
     lines += [
+        "",
+        "## M6 metrics",
+        "",
+        f"- **Task success:** {m['task_success']}/{m['total_cases']} ({m['task_success_rate'] * 100:.1f}%)",
+        f"- **Constraint violations:** {m['constraint_violations']} (guardrail blocks that prevented violations: {m['guardrail_blocks']})",
+        f"- **Average tool calls per case:** {m['avg_tool_calls']}",
+        f"- **Average latency per case:** {m['avg_latency_ms']} ms",
+        f"- **Token usage:** {m['prompt_tokens']} prompt + {m['completion_tokens']} completion = {m['total_tokens']} tokens",
+        f"- **Estimated LLM cost:** ${m['estimated_cost_usd']:.6f} "
+        f"(at ${INPUT_COST_PER_1M}/1M input, ${OUTPUT_COST_PER_1M}/1M output; Groq free tier = $0 actual)",
         "",
         "## Case results",
         "",
-        "| ID | Category | Case | Status | Detail |",
-        "| --- | --- | --- | --- | --- |",
+        "| ID | Category | Case | Status | Tool calls | Latency (ms) | Violations | Tokens | Est. cost ($) | Detail |",
+        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for r in results:
         detail = str(r.detail).replace("|", "\\|").replace("\n", " ")[:180]
-        lines.append(f"| {r.id} | {_category(r.id)} | {r.name} | {'PASS' if r.passed else 'FAIL'} | {detail} |")
+        lines.append(
+            f"| {r.id} | {_category(r.id)} | {r.name} | {'PASS' if r.passed else 'FAIL'} | "
+            f"{r.tool_calls} | {r.latency_ms} | {r.constraint_violations} | "
+            f"{r.prompt_tokens + r.completion_tokens} | "
+            f"{_estimate_cost_usd(r.prompt_tokens, r.completion_tokens):.6f} | {detail} |"
+        )
     md_path = report_dir / "eval_report.md"
     md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return json_path, md_path
@@ -601,13 +656,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-report", action="store_true", help="Do not write eval_reports/ artifacts")
     args = parser.parse_args(argv)
 
-    client = TestClient(app)
+    client = CountingTestClient(app)
     results: list[EvalResult] = []
     for case_id, name, fn in build_cases(client):
-        run_case(results, case_id, name, fn)
+        run_case(results, case_id, name, fn, client=client)
     if not args.no_intents:
         for case_id, name, fn in build_intent_cases(client):
-            run_case(results, case_id, name, fn)
+            run_case(results, case_id, name, fn, client=client)
     if args.agent:
         from app.evals.agent_intents import run_agent_cases
         results.extend(run_agent_cases(client))
@@ -615,9 +670,15 @@ def main(argv: list[str] | None = None) -> int:
     passed = sum(1 for r in results if r.passed)
     total = len(results)
     failed = [r for r in results if not r.passed]
+    m = _metrics_summary(results)
 
     print("\n=== EVAL SUMMARY ===")
-    print(f"Passed: {passed}/{total}")
+    print(f"Task success: {passed}/{total} ({m['task_success_rate'] * 100:.1f}%)")
+    print(f"Constraint violations: {m['constraint_violations']} (guardrail blocks: {m['guardrail_blocks']})")
+    print(f"Average tool calls: {m['avg_tool_calls']}")
+    print(f"Average latency: {m['avg_latency_ms']} ms")
+    print(f"Tokens: {m['total_tokens']} ({m['prompt_tokens']} prompt + {m['completion_tokens']} completion)")
+    print(f"Estimated LLM cost: ${m['estimated_cost_usd']:.6f}")
     for cat in sorted({_category(r.id) for r in results}):
         cat_results = [r for r in results if _category(r.id) == cat]
         cat_passed = sum(1 for r in cat_results if r.passed)

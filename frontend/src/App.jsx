@@ -8,12 +8,15 @@ import {
   getOrder,
   getPreferences,
   listOrders,
+  login,
   placeOrder,
   previewOrder,
   setPreference,
   deletePreference,
+  signup,
   streamAgentChat,
   streamOrderStatus,
+  updateProfile,
 } from './api.js';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
@@ -46,6 +49,13 @@ export default function App() {
   const [city, setCity] = useState('Bengaluru');
   const [budget, setBudget] = useState('500');
   const [starting, setStarting] = useState(false);
+
+  // M1 real account + editable profile
+  const [authMode, setAuthMode] = useState('eval'); // eval | signup | login
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [address, setAddress] = useState('');
+  const [editingProfile, setEditingProfile] = useState(false);
 
   // Chat
   const [messages, setMessages] = useState([]);
@@ -133,6 +143,8 @@ export default function App() {
         setAllergens((p.allergens || []).join(', '));
         setCity(p.city || 'Bengaluru');
         setBudget(p.default_budget ? String(p.default_budget) : '');
+        setEmail(p.email || '');
+        setAddress(p.address_text || '');
         setCart(await getCart(token));
         setPreferences((await getPreferences(token)).preferences || []);
         const orders = await listOrders(token);
@@ -177,6 +189,65 @@ export default function App() {
     }
   }
 
+  async function handleAuthSubmit(e) {
+    e?.preventDefault();
+    setError('');
+    setStarting(true);
+    try {
+      let res;
+      if (authMode === 'signup') {
+        const allergenList = allergens.split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
+        res = await signup({
+          email: email.trim(),
+          password,
+          diet,
+          allergens: allergenList,
+          city,
+          address_text: address.trim(),
+          default_budget: Number(budget) || 500,
+        });
+      } else {
+        res = await login(email.trim(), password);
+      }
+      sessionStorage.setItem('twiggy_token', res.token);
+      setToken(res.token);
+      setPassword('');
+      setMessages([]);
+      setTrace([]);
+      setPreview(null);
+      stopOrderStream();
+      setOrder(null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function saveProfile(e) {
+    e?.preventDefault();
+    if (!token) return;
+    setCartBusy(true);
+    setError('');
+    try {
+      const allergenList = allergens.split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
+      const updated = await updateProfile(token, {
+        diet,
+        allergens: allergenList,
+        city,
+        address_text: address.trim(),
+        ...(budget ? { default_budget: Number(budget) } : {}),
+      });
+      setProfile(updated);
+      setCart(await getCart(token));
+      setEditingProfile(false);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setCartBusy(false);
+    }
+  }
+
   function startNewSession() {
     stopOrderStream();
     sessionStorage.removeItem('twiggy_token');
@@ -188,6 +259,8 @@ export default function App() {
     setOrder(null);
     setCart({ items: [], subtotal: 0 });
     setPreferences([]);
+    setEditingProfile(false);
+    setPassword('');
     setError('');
   }
 
@@ -235,10 +308,14 @@ export default function App() {
             return copy;
           });
           if (ev.name === 'preview_order' && ev.ok) setPreview(ev.result);
+          if (['add_to_cart', 'update_cart_item', 'clear_cart'].includes(ev.name) && ev.ok) {
+            setPreview(null);
+          }
           if (['place_order', 'cancel_order', 'track_order'].includes(ev.name) && ev.ok && ev.result?.status) {
             applyOrderSnapshot(ev.result, token);
           }
           if (ev.name === 'place_order' && ev.ok) {
+            setPreview(null);
             getPreferences(token).then((p) => setPreferences(p.preferences || [])).catch(() => {});
           }
           break;
@@ -260,6 +337,7 @@ export default function App() {
           break;
         case 'cart':
           setCart(ev.cart);
+          if (!ev.cart?.items?.length) setPreview(null);
           break;
         case 'error':
           setError(ev.message || 'Agent error');
@@ -442,65 +520,167 @@ export default function App() {
         <main className="onboarding">
           <div className="card onboarding-card">
             <h2>Start your Genie session</h2>
-            <p className="muted">
-              We create a fresh eval user token with your diet, allergens, city and budget. All guardrails
-              are enforced by the backend.
-            </p>
-            <div className="form-grid">
-              <label>
-                Diet
-                <select value={diet} onChange={(e) => setDiet(e.target.value)}>
-                  {DIETS.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                City
-                <select value={city} onChange={(e) => setCity(e.target.value)}>
-                  {CITIES.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Allergens <span className="muted">(comma separated)</span>
-                <input
-                  value={allergens}
-                  onChange={(e) => setAllergens(e.target.value)}
-                  placeholder="peanut, gluten"
-                />
-              </label>
-              <label>
-                Budget (₹) <span className="muted">(optional)</span>
-                <input
-                  type="number"
-                  min="0"
-                  value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
-                  placeholder="500"
-                />
-              </label>
+            <div className="auth-tabs">
+              {[
+                ['eval', 'Quick eval'],
+                ['signup', 'Sign up'],
+                ['login', 'Log in'],
+              ].map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`auth-tab ${authMode === mode ? 'active' : ''}`}
+                  onClick={() => { setAuthMode(mode); setError(''); }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            <button className="btn btn-primary btn-lg" onClick={startSession} disabled={starting}>
-              {starting ? 'Creating session...' : 'Start Genie →'}
-            </button>
-            {error && <p className="error-box">{error}</p>}
+            <p className="muted">
+              {authMode === 'eval'
+                ? 'We create a fresh eval user token with your diet, allergens, city and budget. All guardrails are enforced by the backend.'
+                : authMode === 'signup'
+                  ? 'Create an account with an editable profile and delivery address. Your password is hashed with bcrypt.'
+                  : 'Log in with your account email and password to reuse your saved profile, cart, orders and preferences.'}
+            </p>
+            <form onSubmit={authMode === 'eval' ? (e) => { e.preventDefault(); startSession(); } : handleAuthSubmit}>
+              {authMode !== 'eval' && (
+                <div className="form-grid">
+                  <label>
+                    Email
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                    />
+                  </label>
+                  <label>
+                    Password
+                    <input
+                      type="password"
+                      required
+                      minLength={authMode === 'signup' ? 6 : 1}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                    />
+                  </label>
+                  {authMode === 'signup' && (
+                    <label className="full-span">
+                      Delivery address
+                      <input
+                        required
+                        minLength={3}
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        placeholder="12 Baner Road, Pune"
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+              {authMode !== 'login' && (
+                <div className="form-grid">
+                  <label>
+                    Diet
+                    <select value={diet} onChange={(e) => setDiet(e.target.value)}>
+                      {DIETS.map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    City
+                    <select value={city} onChange={(e) => setCity(e.target.value)}>
+                      {CITIES.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Allergens <span className="muted">(comma separated)</span>
+                    <input
+                      value={allergens}
+                      onChange={(e) => setAllergens(e.target.value)}
+                      placeholder="peanut, gluten"
+                    />
+                  </label>
+                  <label>
+                    Budget (₹) <span className="muted">{authMode === 'signup' ? '(required)' : '(optional)'}</span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={budget}
+                      onChange={(e) => setBudget(e.target.value)}
+                      placeholder="500"
+                    />
+                  </label>
+                </div>
+              )}
+              <button className="btn btn-primary btn-lg" type="submit" disabled={starting}>
+                {starting
+                  ? 'Working...'
+                  : authMode === 'eval' ? 'Start Genie →' : authMode === 'signup' ? 'Create account →' : 'Log in →'}
+              </button>
+              {error && <p className="error-box">{error}</p>}
+            </form>
           </div>
         </main>
       ) : (
         <main className="workspace">
           <aside className="profile-strip">
-            <div className="profile-item"><strong>Diet</strong><span>{profile?.diet}</span></div>
-            <div className="profile-item"><strong>City</strong><span>{profile?.city}</span></div>
-            <div className="profile-item">
-              <strong>Allergens</strong>
-              <span>{profile?.allergens?.length ? profile.allergens.join(', ') : 'none'}</span>
-            </div>
-            <div className="profile-item">
-              <strong>Budget</strong>
-              <span>{profile?.default_budget ? currency(profile.default_budget) : '—'}</span>
-            </div>
+            {!editingProfile ? (
+              <>
+                <div className="profile-item"><strong>Account</strong><span>{profile?.email || 'Eval session'}</span></div>
+                <div className="profile-item"><strong>Diet</strong><span>{profile?.diet}</span></div>
+                <div className="profile-item"><strong>City</strong><span>{profile?.city}</span></div>
+                <div className="profile-item"><strong>Address</strong><span>{profile?.address_text || 'City center'}</span></div>
+                <div className="profile-item">
+                  <strong>Allergens</strong>
+                  <span>{profile?.allergens?.length ? profile.allergens.join(', ') : 'none'}</span>
+                </div>
+                <div className="profile-item">
+                  <strong>Budget</strong>
+                  <span>{profile?.default_budget ? currency(profile.default_budget) : '—'}</span>
+                </div>
+                <button type="button" className="btn btn-ghost small-btn" onClick={() => setEditingProfile(true)}>
+                  Edit profile
+                </button>
+              </>
+            ) : (
+              <form className="profile-edit" onSubmit={saveProfile}>
+                <label>
+                  Diet
+                  <select value={diet} onChange={(e) => setDiet(e.target.value)}>
+                    {DIETS.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                </label>
+                <label>
+                  City
+                  <select value={city} onChange={(e) => setCity(e.target.value)}>
+                    {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </label>
+                <label>
+                  Allergens
+                  <input value={allergens} onChange={(e) => setAllergens(e.target.value)} placeholder="peanut, gluten" />
+                </label>
+                <label>
+                  Address
+                  <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="12 Baner Road" />
+                </label>
+                <label>
+                  Budget (₹)
+                  <input type="number" min="1" value={budget} onChange={(e) => setBudget(e.target.value)} />
+                </label>
+                <div className="profile-edit-actions">
+                  <button className="btn btn-primary small-btn" type="submit" disabled={cartBusy}>Save profile</button>
+                  <button className="btn btn-ghost small-btn" type="button" onClick={() => setEditingProfile(false)}>Cancel</button>
+                </div>
+              </form>
+            )}
           </aside>
 
           {error && <div className="error-banner">{error}</div>}
@@ -652,7 +832,7 @@ export default function App() {
                 </button>
               </div>
 
-              {preview && (
+              {preview && Boolean(cart.items?.length) && (
                 <div className="preview-box">
                   <div className="preview-title">Order preview</div>
                   <div className="muted small">

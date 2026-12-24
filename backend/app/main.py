@@ -10,23 +10,32 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from app.api.agent import router as agent_router
+from app.api.auth import router as auth_router
 from app.api.commerce import router as commerce_router
 from app.api.preferences import router as preferences_router
-from app.database import Base, engine, get_db
-from app.models import Profile, User  # noqa: F401 - ensures models are registered
+from app.database import Base, SessionLocal, engine, get_db
+from app.models import Profile, Restaurant, User  # noqa: F401 - ensures models are registered
 import app.models  # noqa: F401
 from app.core.security import get_current_user
 from app.mcp.server import mcp_http_app, mcp_lifespan_context
 from app.schemas.auth import EvalProfileRequest, ProfileResponse, TokenResponse
-from app.services.auth_service import create_eval_user_and_token
+from app.services.auth_service import create_eval_user_and_token, profile_response
 
 mcp_asgi_app = mcp_http_app()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Dev convenience: create tables if they don't exist.
+    # Create tables and seed the dataset once on a fresh database (idempotent).
     Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        if db.query(Restaurant).count() == 0:
+            from app.seed.seed_data import seed
+
+            seed(db)
+    finally:
+        db.close()
     # Start MCP session manager (required by streamable HTTP app).
     async with mcp_lifespan_context():
         yield
@@ -51,8 +60,10 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    allow_origin_regex=r"https://[a-zA-Z0-9-]+\.vercel\.app",
 )
 
+app.include_router(auth_router)
 app.include_router(commerce_router)
 app.include_router(agent_router)
 app.include_router(preferences_router)
@@ -84,27 +95,20 @@ def eval_token(payload: EvalProfileRequest, db: Session = Depends(get_db)) -> To
 def me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ProfileResponse:
     profile = db.get(Profile, current_user.id)
     if not profile:
-        # Should not happen for eval users; keeps endpoint safe.
+        # Should not happen; keeps endpoint safe.
         return ProfileResponse(
             user_id=str(current_user.id),
+            email=current_user.email,
             diet="unknown",
             allergens=[],
             city="",
+            address_text=None,
             default_budget=None,
             lat=None,
             lng=None,
             is_eval_user=current_user.is_eval_user,
         )
-    return ProfileResponse(
-        user_id=str(current_user.id),
-        diet=profile.diet,
-        allergens=profile.allergens or [],
-        city=profile.city,
-        default_budget=profile.default_budget,
-        lat=profile.lat,
-        lng=profile.lng,
-        is_eval_user=current_user.is_eval_user,
-    )
+    return profile_response(current_user, profile)
 
 
 @app.get("/api/mcp/tools")

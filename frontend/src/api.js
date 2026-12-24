@@ -28,7 +28,16 @@ export async function apiFetch(path, { token, method = 'GET', body } = {}) {
 export const createEvalToken = (profile) =>
   apiFetch('/api/eval/token', { method: 'POST', body: profile });
 
+export const signup = (payload) =>
+  apiFetch('/api/auth/signup', { method: 'POST', body: payload });
+
+export const login = (email, password) =>
+  apiFetch('/api/auth/login', { method: 'POST', body: { email, password } });
+
 export const getMe = (token) => apiFetch('/api/me', { token });
+
+export const updateProfile = (token, patch) =>
+  apiFetch('/api/me', { token, method: 'PATCH', body: patch });
 
 export const getCart = (token) => apiFetch('/api/cart', { token });
 

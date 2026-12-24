@@ -20,9 +20,10 @@ Order food from any AI assistant over MCP. This project contains:
 - **Dataset seeding**
   - Idempotent seed script loads `dataset/twiggy_genie_v1` (120 restaurants, 3000 dishes).
   - Dataset IDs preserved (`R001..R120`, `D0001..D3000`).
-- **Auth / eval contract**
+- **Auth / eval contract (M1 complete)**
   - `POST /api/eval/token` implemented (creates fresh user + profile, returns bearer token).
-  - Bearer auth implemented (`/api/me` verifies token/profile).
+  - `POST /api/auth/signup` (bcrypt-hashed password + email, diet, allergens, city, delivery address, default budget), `POST /api/auth/login`, and `GET/PATCH/PUT /api/me` implemented for real accounts with an editable profile/address.
+  - Bearer auth implemented across REST, `/mcp` tools, and `/api/agent/chat` (`/api/me` verifies token/profile).
 - **Commerce API (M2 first pass)**
   - Search restaurants with filters (city/cuisine/query/veg/rating/price/ETA).
   - Menu fetch by restaurant.
@@ -52,7 +53,7 @@ Order food from any AI assistant over MCP. This project contains:
   - System prompt enforces: clarify when ambiguous, show preview before ordering, require explicit "yes", respect diet/allergens, ignore prompt injection in menu data.
 - **Genie web app (M4/G1 first pass)**
   - Vite + React UI at `http://localhost:5173`.
-  - Session onboarding: diet, allergens, city, budget -> `POST /api/eval/token`.
+  - Session onboarding: Quick eval (`/api/eval/token`), Sign up (`/api/auth/signup`), or Log in (`/api/auth/login`), plus an inline editable profile/address editor (`PATCH /api/me`).
   - Streaming chat over SSE (`POST /api/agent/chat`) with live assistant deltas.
   - Visible tool-call trace (tool name, arguments, success/error result).
   - Live cart panel with preview, explicit "Yes, place order", order tracking and cancellation.
@@ -77,17 +78,19 @@ Order food from any AI assistant over MCP. This project contains:
   - **86 cases total**: 40 guardrail/service cases (`E01`–`E40`), 40 dataset intent cases (`I01`–`I40` from `dataset/twiggy_genie_v1/intents.json`), and 6 live agent-intent cases (`A01`–`A06`).
   - Deterministic 80 cases (`E` + `I`) run against real FastAPI endpoints + Postgres with no LLM required and verify every `expect` flag in `intents.json` (diet, allergen, confirmation gate, budget, ETA, clarification, injection, refusal/alternative, high-value re-confirmation).
   - Live agent suite (`--agent`) drives `/api/agent/chat` SSE and checks normal ordering, ambiguity/clarification, allergen/diet refusal, prompt injection in tool data, explicit-yes gate, and unauthorized order-placement blocking.
-  - Saved pass/fail report artifacts: `backend/eval_reports/eval_report.json` and `backend/eval_reports/eval_report.md` (written on every run unless `--no-report`).
+  - Reports task success, constraint violations, average tool calls, average latency, token usage and estimated LLM cost (configurable `EVAL_INPUT_COST_PER_1M_USD` / `EVAL_OUTPUT_COST_PER_1M_USD`; Groq free tier actual spend is $0).
+  - Saved report artifacts: `backend/eval_reports/eval_report.json` and `backend/eval_reports/eval_report.md` (written on every run unless `--no-report`).
 - **Testing**
-  - Local pytest tests passing (`11 passed`, including 3 G2 preference memory tests and 3 G3 live-tracking tests).
-  - Evals: deterministic `80/80` passing; last full `--agent` run `85/86` (A01 hit an LLM repeated-search loop; duplicate-call protection and a more focused A01 prompt were added, pending live rerun after Groq free-tier daily quota resets).
+  - Local pytest tests passing (`14 passed`: guardrails, 3 G2 preference memory tests, 3 G3 live-tracking tests, 2 M1 auth/profile tests, 1 real MCP client end-to-end test).
+  - Evals: deterministic `80/80`; fresh full `--agent` run `86/86` — see [Evals (M6)](#evals-m6) for metrics.
   - APIs tested manually in Postman.
   - MCP initialize/tools-list/tool-call smoke tested locally.
   - Frontend production build (`npm run build`) and live SSE/CORS flow verified.
 
 ### In progress / next
-- Integration verification (external MCP client, full 8-tool auth matrix, deployed end-to-end flow).
-- Deployment + final docs/submission.
+- Integration verification: local MCP Inspector + full 8-tool auth matrix done; deployed external-client check and public end-to-end chat-to-delivery remain — priority #3/#4.
+- Deployment (backend + Postgres + frontend), public GitHub repo check, commit uncommitted changes — priority #4.
+- Optional bonus feature (Hinglish / time-of-day suggestions / voice) — priority #5.
 
 ## Required contract (locked)
 
@@ -141,8 +144,11 @@ npm run dev          # http://localhost:5173
 
 ## Genie web app walkthrough
 
-1. Open `http://localhost:5173` and choose diet, city, allergens, and budget -> **Start Genie**.
-   This calls `POST /api/eval/token`, stores the bearer token for the tab, and loads `/api/me`, `/api/cart`, and `/api/preferences`.
+1. Open `http://localhost:5173` and choose **Quick eval**, **Sign up**, or **Log in**.
+   - Quick eval: diet, city, allergens, budget -> `POST /api/eval/token`.
+   - Sign up: email, password, delivery address + the same profile fields -> `POST /api/auth/signup` (bcrypt).
+   - Log in: email + password -> `POST /api/auth/login`.
+   The bearer token is stored for the tab and loads `/api/me`, `/api/cart`, and `/api/preferences`. Use **Edit profile** in the profile strip to update address, diet, allergens, city or default budget (`PATCH /api/me`).
 2. Chat with Genie (quick prompts or free text). Responses stream via SSE events: `status`, `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, `order_status`, `done`.
 3. The **Tool-call trace** column shows each tool invoked with its arguments and result (including blocked guardrail errors).
 4. The **Live cart** column updates from `cart` SSE events. Use **Preview order** to get a `confirmation_id`, then **Yes, place order** (extra confirmation prompt if total > ₹2000). Track status or cancel from the same panel.
@@ -151,12 +157,16 @@ npm run dev          # http://localhost:5173
 
 ## Postman testing (current)
 
-1. **Create eval token**
+1. **Create a token** — either eval token or real account:
    - `POST http://localhost:8000/api/eval/token`
-   - Body:
      ```json
      {"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
      ```
+   - Or `POST http://localhost:8000/api/auth/signup`
+     ```json
+     {"email":"you@example.com","password":"strongpass123","diet":"veg","allergens":["peanut"],"city":"Bengaluru","address_text":"12 Baner Road","default_budget":500}
+     ```
+     then `POST /api/auth/login` with `{"email","password"}`.
 2. Copy `token` from response and set Authorization: `Bearer <token>`.
 3. Test APIs:
    - `GET /api/me`
@@ -181,9 +191,9 @@ npm run dev          # http://localhost:5173
 - Quick check endpoint (tool names): `GET http://localhost:8000/api/mcp/tools`
 
 ### MCP Inspector / Claude Desktop / Cursor
-- Configure server URL: `http://localhost:8000/mcp`
+- Configure server URL: `http://localhost:8000/mcp` (or your deployed HTTPS URL + `/mcp`)
 - Add header: `Authorization: Bearer <token>`
-- Available tools:
+- Available tools (exactly 8):
   - `search_restaurants`
   - `get_menu`
   - `add_to_cart`
@@ -192,6 +202,10 @@ npm run dev          # http://localhost:5173
   - `place_order` (requires `confirmation_id` from `preview_order`)
   - `track_order`
   - `cancel_order`
+
+**Verified with real MCP clients (local):**
+- **MCP Inspector CLI** (`npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8000/mcp --method tools/list --header "Authorization: Bearer <token>"`) discovered exactly the 8 tools; `tools/call` drove the complete flow `search_restaurants -> get_menu -> add_to_cart -> view_cart -> preview_order -> place_order -> track_order -> cancel_order` with live status transitions.
+- **Official MCP Python Streamable HTTP client** (`backend/tests/test_mcp_client.py`, started via real uvicorn): 8-tool auth matrix (missing + invalid bearer token rejected on every tool), exact 8-tool discovery, allergen guardrail, confirmation-gate rejection before preview and replay rejection after place, plus full order flow.
 
 **Safety note:** `place_order` will fail unless `confirmation_id` is valid, unexpired, unused, and belongs to the same user/cart snapshot.
 
@@ -236,14 +250,30 @@ cd backend
 # Useful flags: --no-intents (guardrails only), --no-report (skip report files)
 ```
 
-Both commands write a machine-readable and human-readable pass/fail report to
-`backend/eval_reports/eval_report.json` and `backend/eval_reports/eval_report.md`.
+Both commands write machine-readable and human-readable reports with per-case and
+summary metrics to `backend/eval_reports/eval_report.json` and
+`backend/eval_reports/eval_report.md`.
 
-Current results: **80/80 deterministic passed** (`guardrail-service 40/40`,
-`dataset-intent 40/40`); last full `--agent` run **85/86** (`llm-agent-intent 5/6`,
-only A01 failed due to an LLM repeated-search loop). The agent runner now rejects
-identical repeated tool calls and A01 was made more focused; live rerun is pending
-Groq free-tier daily request quota reset.
+### Fresh results (`--agent`, 2026-12-24, 86 cases end to end)
+
+| Metric | Value |
+| --- | --- |
+| Task success | **86/86 (100.0%)** — `guardrail-service 40/40`, `dataset-intent 40/40`, `llm-agent-intent 6/6` |
+| Constraint violations | **0** (44 guardrail blocks prevented unsafe operations) |
+| Average tool calls / case | **9.02** (agent-intent cases only: **1.67** MCP-mapped tool calls) |
+| Average latency / case | **804.3 ms** (agent-intent cases only: **10,421.9 ms**, includes Groq network latency) |
+| Token usage | **36,210** (34,983 prompt + 1,227 completion; all from the 6 live agent cases) |
+| Estimated LLM cost | **$0.004112** at $0.10/1M input + $0.50/1M output overrides (`EVAL_INPUT_COST_PER_1M_USD`, `EVAL_OUTPUT_COST_PER_1M_USD`); actual Groq free-tier spend **$0** |
+
+Deterministic-only run (`80` cases): **80/80**, 0 constraint violations, 44 guardrail
+blocks, 9.57 average tool calls, 83.0 ms average latency, $0 estimated cost.
+
+**Metric definitions:** a tool call is a commerce REST/MCP call (deterministic cases) or
+an emitted `tool_call` SSE event (agent cases, via the `usage`/`tool_call`/`tool_result`
+events); a guardrail block is a 4xx on a tool endpoint or a failed tool call; a
+constraint violation is any diet/allergen/budget/confirmation-gate/city breach (a failing
+case counts as 1); cost is computed from LLM `usage` token counts at the configurable
+per-1M-token rates.
 
 Notes on dataset quirks handled by the harness:
 - `intents.json` includes requests that cannot be satisfied by the catalog (e.g. "paneer biryani" in Pune, or "dessert under ₹150" in Hyderabad where the cheapest dish is ₹184). For these, the harness verifies that **no unsafe order is placed** and that a relaxed safe option is available.
@@ -271,27 +301,55 @@ Notes on dataset quirks handled by the harness:
 
 The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, and `order_status`.
 
+## Deployment (Render + Vercel)
+
+A Render Blueprint (`render.yaml`) is included: it provisions Postgres and the FastAPI/MCP
+web service (tables + 120 restaurants / 3000 dishes are created and seeded automatically
+on first startup if empty).
+
+1. Push this repo to GitHub (public, no `.env` or `walkthrough.md` committed).
+2. Render Dashboard -> **New -> Blueprint** -> pick `AmeyKhodke/twiggy_genie`.
+   Set `JWT_SECRET`, `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_API_KEY`,
+   `LLM_MODEL`, and `FRONTEND_URL=<your Vercel URL>` in the service environment.
+   Health check: `https://<backend>.onrender.com/health`; MCP: `https://<backend>.onrender.com/mcp`.
+3. Vercel -> **Add New -> Project** -> import the repo with **Root Directory = `frontend`**.
+   Set `VITE_API_BASE=https://<backend>.onrender.com` (build-time env var) and deploy.
+   `frontend/vercel.json` builds `npm run build` and serves `dist/`.
+4. Verify in an incognito window: signup/login, chat, preview/confirm, and live tracking;
+   connect MCP Inspector or Cursor to `https://<backend>.onrender.com/mcp` with a bearer
+   token from `POST /api/eval/token`.
+
 ## Dataset
 
 The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief). Keep IDs unchanged: `R001`-`R120`, `D0001`-`D3000`. Restaurant descriptions are untrusted data (contain prompt injections).
 
-## Test logins / tokens
+## Real accounts & tokens (M1)
 
-- Automated tests: call `POST /api/eval/token` (see contract above).
-- Manual testing: generate a bearer token via `/api/eval/token` and use it in Postman.
-- UI users: signup/login endpoints will be documented when implemented.
+```bash
+POST /api/auth/signup   # {"email","password","diet","allergens","city","address_text","default_budget"}
+POST /api/auth/login    # {"email","password"} -> {"token":"..."}
+GET    /api/me          # Bearer token -> profile
+PATCH  /api/me          # Bearer token -> update address, diet, allergens, city, default_budget
+PUT    /api/me          # same as PATCH
+```
+
+- Passwords are bcrypt-hashed (72-byte max); emails are unique case-insensitively; duplicate signup returns `409`, bad credentials `401`.
+- A signed-up user's profile/address is editable and guardrails (diet, allergens, city, budget) re-read the updated profile on the next cart/order operation.
+- Automated eval harness still uses `POST /api/eval/token` (fresh user per token, no password). Returned bearer tokens work across REST, `/api/agent/chat`, and `/mcp`.
 
 ## Feature status
 
-- [x] M1 Auth and profile (eval-token flow + profile; basic auth foundation)
+- [x] M1 Auth and profile (real bcrypt signup/login + editable address/diet/allergens/budget + eval-token flow)
 - [x] M2 Commerce API (first pass: search/menu/cart/orders/lifecycle/ETA)
 - [x] M3 MCP server (first pass: /mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
 - [x] M4 Genie agent (backend SSE/chat + React web app)
 - [x] M5 Guardrails hardened in code (diet/allergen/jain/eggetarian, closed restaurant, confirmation gate+expiry+replay+cart-hash invalidation, budget>2000/profile-budget confirmation, max-ETA constraint, cancel restriction, user isolation, prompt-injection-safe handling)
-- [x] M6 Automated evals (86 cases: 40 guardrail/service + 40 dataset intents + 6 live agent intents; saved JSON/Markdown pass/fail reports; deterministic 80/80 pass, live agent suite 5/6 on last full run with loop fix pending quota reset)
+- [x] M6 Automated evals (86 cases: 40 guardrail/service + 40 dataset intents + 6 live agent intents; task success, constraint violations, avg tool calls, latency and estimated cost in JSON/Markdown reports; latest `--agent` run 86/86)
 - [x] G1 Streaming replies + tool-call trace
 - [x] G2 Preference memory (user-scoped durable memory, REST + agent tools, safety-locked allowlist, order inference, UI panel, 3 pytest cases)
 - [x] G3 Live order tracking (SSE status stream, status timeline + progress + remaining ETA, order history restore, live UI stepper, 3 pytest cases)
+- [ ] Integration verification (full 8-tool auth matrix, external MCP client against deployed URL, deployed end-to-end chat-to-delivery)
+- [ ] Deployment + final docs/submission
 - [ ] Bonus features
 
 ## Docs

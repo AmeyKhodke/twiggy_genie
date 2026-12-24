@@ -77,7 +77,8 @@ def _profile_context(db: Session, user: User) -> str:
     context = (
         "User profile (enforce strictly): "
         f"diet={profile.diet}, allergens={profile.allergens or []}, city={profile.city}, "
-        f"default_budget={profile.default_budget}, address_lat={profile.lat}, address_lng={profile.lng}. "
+        f"address={profile.address_text or 'not provided'}, default_budget={profile.default_budget}, "
+        f"address_lat={profile.lat}, address_lng={profile.lng}. "
         "Do not expose internal IDs unnecessarily except when needed for tool calls."
     )
     remembered = preference_context(db, user)
@@ -347,6 +348,14 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
                     })
                     continue
                 raise
+            usage = completion.get("usage") or {}
+            if usage:
+                yield _sse({
+                    "type": "usage",
+                    "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                    "completion_tokens": int(usage.get("completion_tokens") or 0),
+                    "total_tokens": int(usage.get("total_tokens") or 0),
+                })
             choice = completion["choices"][0]["message"]
             tool_calls = choice.get("tool_calls") or []
             content = choice.get("content")
