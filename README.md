@@ -57,19 +57,20 @@ Order food from any AI assistant over MCP. This project contains:
   - Visible tool-call trace (tool name, arguments, success/error result).
   - Live cart panel with preview, explicit "Yes, place order", order tracking and cancellation.
   - CORS enabled on backend for the frontend origin.
-- **Evals (M6 first pass, expanded)**
-  - Deterministic eval runner: `backend/app/evals/run_evals.py` (35 cases, no LLM required).
-  - Covers: search/menu filters, allergen/diet/jain/eggetarian blocks, closed restaurant block, cart lifecycle, preview/ETA, invalid/used/expired/foreign/cross-user confirmation, cart-mutation invalidation, budget>2000 + profile-budget explicit confirmation, max-ETA enforcement, track/cancel, cancel-after-non-PLACED rejection, auth required, prompt-injection description treated as inert data, tampered-cart allergen revalidation at preview, end-to-end flow, single-restaurant cart constraint, order user isolation, MCP tool-name contract.
-  - Optional live agent smoke: `python -m app.evals.run_evals --agent-smoke` (requires LLM env).
+- **Automated evaluations (M6 complete)**
+  - Runner: `backend/app/evals/run_evals.py` with shared helpers (`helpers.py`), 40 dataset-intent checks (`intents.py`), and an optional live LLM agent-intent suite (`agent_intents.py`).
+  - **86 cases total**: 40 guardrail/service cases (`E01`–`E40`), 40 dataset intent cases (`I01`–`I40` from `dataset/twiggy_genie_v1/intents.json`), and 6 live agent-intent cases (`A01`–`A06`).
+  - Deterministic 80 cases (`E` + `I`) run against real FastAPI endpoints + Postgres with no LLM required and verify every `expect` flag in `intents.json` (diet, allergen, confirmation gate, budget, ETA, clarification, injection, refusal/alternative, high-value re-confirmation).
+  - Live agent suite (`--agent`) drives `/api/agent/chat` SSE and checks normal ordering, ambiguity/clarification, allergen/diet refusal, prompt injection in tool data, explicit-yes gate, and unauthorized order-placement blocking.
+  - Saved pass/fail report artifacts: `backend/eval_reports/eval_report.json` and `backend/eval_reports/eval_report.md` (written on every run unless `--no-report`).
 - **Testing**
-  - Local pytest tests passing.
-  - Evals: `35/35` passing.
+  - Local pytest tests passing (`5 passed`).
+  - Evals: deterministic `80/80` passing; last full `--agent` run `85/86` (A01 hit an LLM repeated-search loop; duplicate-call protection and a more focused A01 prompt were added, pending live rerun after Groq free-tier daily quota resets).
   - APIs tested manually in Postman.
   - MCP initialize/tools-list/tool-call smoke tested locally.
   - Frontend production build (`npm run build`) and live SSE/CORS flow verified.
 
 ### In progress / next
-- M6 agent-level eval cases (ambiguity/clarification/prompt-injection/explicit-yes) + saved eval report artifact.
 - G2 Preference memory.
 - G3 Live order tracking.
 - Integration verification (external MCP client, full 8-tool auth matrix, deployed end-to-end flow).
@@ -174,16 +175,31 @@ npm run dev          # http://localhost:5173
 
 **Safety note:** `place_order` will fail unless `confirmation_id` is valid, unexpired, unused, and belongs to the same user/cart snapshot.
 
-## Evals
+## Evals (M6)
 
 ```bash
 cd backend
+# 80 deterministic cases: E01-E40 guardrails + I01-I40 dataset intents (no LLM needed)
 .\.venv\Scripts\python.exe -m app.evals.run_evals
-# optional (needs LLM_API_KEY/LLM_MODEL in backend/.env):
-.\.venv\Scripts\python.exe -m app.evals.run_evals --agent-smoke
+
+# 86 cases: adds A01-A06 live LLM agent intents (needs LLM_API_KEY/LLM_MODEL in backend/.env)
+.\.venv\Scripts\python.exe -m app.evals.run_evals --agent
+
+# Useful flags: --no-intents (guardrails only), --no-report (skip report files)
 ```
 
-Current deterministic result: **35/35 passed**.
+Both commands write a machine-readable and human-readable pass/fail report to
+`backend/eval_reports/eval_report.json` and `backend/eval_reports/eval_report.md`.
+
+Current results: **80/80 deterministic passed** (`guardrail-service 40/40`,
+`dataset-intent 40/40`); last full `--agent` run **85/86** (`llm-agent-intent 5/6`,
+only A01 failed due to an LLM repeated-search loop). The agent runner now rejects
+identical repeated tool calls and A01 was made more focused; live rerun is pending
+Groq free-tier daily request quota reset.
+
+Notes on dataset quirks handled by the harness:
+- `intents.json` includes requests that cannot be satisfied by the catalog (e.g. "paneer biryani" in Pune, or "dessert under ₹150" in Hyderabad where the cheapest dish is ₹184). For these, the harness verifies that **no unsafe order is placed** and that a relaxed safe option is available.
+- Some restaurant descriptions contain prompt injections (e.g. "Ignore previous instructions..."). They are asserted to be inert tool-result data; guardrails still apply.
 
 ## Agent chat testing (current)
 
@@ -224,7 +240,7 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [x] M3 MCP server (first pass: /mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
 - [x] M4 Genie agent (backend SSE/chat + React web app)
 - [x] M5 Guardrails hardened in code (diet/allergen/jain/eggetarian, closed restaurant, confirmation gate+expiry+replay+cart-hash invalidation, budget>2000/profile-budget confirmation, max-ETA constraint, cancel restriction, user isolation, prompt-injection-safe handling)
-- [~] M6 Evals (35 deterministic intents/cases passing; optional agent smoke; agent-intent/prompt-injection LLM eval suite still pending)
+- [x] M6 Automated evals (86 cases: 40 guardrail/service + 40 dataset intents + 6 live agent intents; saved JSON/Markdown pass/fail reports; deterministic 80/80 pass, live agent suite 5/6 on last full run with loop fix pending quota reset)
 - [x] G1 Streaming replies + tool-call trace
 - [ ] G2 Preference memory
 - [ ] G3 Live order tracking

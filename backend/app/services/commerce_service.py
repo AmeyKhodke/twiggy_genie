@@ -213,6 +213,7 @@ def view_cart(db: Session, user: User) -> dict:
                 "unit_price": float(cart_item.unit_price_snapshot),
                 "line_total": line_total,
                 "veg_type": dish.veg_type,
+                "jain_friendly": bool(dish.jain_friendly),
                 "allergens": dish.allergens or [],
             }
         )

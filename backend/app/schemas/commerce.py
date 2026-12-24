@@ -65,6 +65,7 @@ class CartItemOut(BaseModel):
     unit_price: float
     line_total: float
     veg_type: str
+    jain_friendly: bool = False
     allergens: list[str]
 
 

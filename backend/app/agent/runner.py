@@ -15,7 +15,7 @@ from app.agent.tools import TOOL_DEFINITIONS, execute_tool
 from app.models import Profile, User
 from app.services.commerce_service import view_cart
 
-MAX_STEPS = 8
+MAX_STEPS = 12
 
 
 def _sse(event: dict[str, Any]) -> str:
@@ -153,7 +153,7 @@ def _compact_for_llm(name: str, result: Any) -> str:
                     f"open={r.get('is_open')}",
                     str(r.get("description") or "")[:100],
                 ])
-                for r in result[:5]
+                for r in result[:8]
             ]
             return "\n".join(lines) or "No restaurants matched."
         if name == "get_menu" and isinstance(result, dict):
@@ -204,6 +204,8 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
 
     yield _sse({"type": "status", "message": "Thinking..."})
 
+    seen_calls: set[tuple[str, str]] = set()
+
     try:
         for _ in range(MAX_STEPS):
             completion = _chat_completion(llm_messages, TOOL_DEFINITIONS)
@@ -226,6 +228,24 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
                     except json.JSONDecodeError:
                         args = {}
                     yield _sse({"type": "tool_call", "name": name, "arguments": args})
+                    sig = (name, json.dumps(args, sort_keys=True, default=str))
+                    if sig in seen_calls:
+                        # Prevent the LLM from looping on identical tool calls.
+                        err = {
+                            "error": (
+                                f"Duplicate {name} call with identical arguments already returned above. "
+                                "Reuse that result, choose different arguments, or answer now."
+                            )
+                        }
+                        yield _sse({"type": "tool_result", "name": name, "ok": False, "result": err})
+                        llm_messages.append({
+                            "role": "tool",
+                            "tool_call_id": tc.get("id"),
+                            "name": name,
+                            "content": json.dumps(err, ensure_ascii=False),
+                        })
+                        continue
+                    seen_calls.add(sig)
                     try:
                         result = execute_tool(db, user, name, args)
                         yield _sse({"type": "tool_result", "name": name, "ok": True, "result": result})
@@ -268,6 +288,12 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
             yield _sse({"type": "done"})
             return
 
-        yield _sse({"type": "error", "message": "Agent stopped after max tool steps."})
+        fallback = "I ran out of tool steps while looking for a safe option. Please narrow your request or try again."
+        yield _sse({"type": "assistant_message", "content": fallback})
+        try:
+            yield _sse({"type": "cart", "cart": view_cart(db, user)})
+        except Exception:
+            pass
+        yield _sse({"type": "done"})
     except Exception as e:
         yield _sse({"type": "error", "message": str(e)})
