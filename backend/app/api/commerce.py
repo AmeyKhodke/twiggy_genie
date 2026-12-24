@@ -1,8 +1,11 @@
+import json
+
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.database import get_db
+from app.database import SessionLocal, get_db
 from app.models import User
 from app.schemas.commerce import (
     AddToCartRequest,
@@ -15,7 +18,7 @@ from app.schemas.commerce import (
     RestaurantOut,
     SearchRestaurantsRequest,
 )
-from app.services import commerce_service
+from app.services import commerce_service, order_stream
 
 router = APIRouter(prefix="/api", tags=["commerce"])
 
@@ -97,6 +100,40 @@ def place_order(
     current_user: User = Depends(get_current_user),
 ):
     return commerce_service.place_order(db, current_user, payload.confirmation_id, payload.budget_confirmed, payload.max_eta_minutes)
+
+
+@router.get("/orders", response_model=list[OrderOut])
+def list_orders(
+    limit: int = Query(default=10, ge=1, le=50),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return commerce_service.list_orders(db, current_user, limit=limit)
+
+
+@router.get("/orders/{order_id}/stream")
+def stream_order_status(
+    order_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    """G3: live SSE stream of order status + timeline until DELIVERED/CANCELLED."""
+    # Validate auth/ownership up front with a short-lived session so unauthorized
+    # streams get a real HTTP error and no DB connection is held for the stream lifetime.
+    db = SessionLocal()
+    try:
+        commerce_service.get_order(db, current_user, order_id)
+    finally:
+        db.close()
+
+    def event_generator():
+        for event in order_stream.iter_order_status(current_user.id, order_id):
+            yield f"data: {json.dumps(event, default=str)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/orders/{order_id}", response_model=OrderOut)

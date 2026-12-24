@@ -114,7 +114,7 @@ def place_order(ctx: Context, confirmation_id: str, budget_confirmed: bool = Fal
     return _run_with_user(ctx, lambda db, user: commerce_service.place_order(db, user, confirmation_id, budget_confirmed, max_eta_minutes))
 
 
-@mcp.tool(name="track_order", description="Track an order by order_id. Returns current status (simulated lifecycle).")
+@mcp.tool(name="track_order", description="Track an order by order_id. Returns current live status, progress, remaining ETA and status timeline (simulated lifecycle).")
 def track_order(ctx: Context, order_id: str) -> dict[str, Any]:
     return _run_with_user(ctx, lambda db, user: commerce_service.get_order(db, user, order_id))
 

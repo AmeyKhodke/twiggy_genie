@@ -106,7 +106,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "track_order",
-            "description": "Track order status by order_id.",
+            "description": "Track live order status, progress, remaining ETA and status timeline by order_id.",
             "parameters": {
                 "type": "object",
                 "properties": {"order_id": {"type": "string"}},

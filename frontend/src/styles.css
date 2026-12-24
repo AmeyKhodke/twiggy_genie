@@ -273,10 +273,50 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   gap: 6px;
   font-size: 13px;
 }
-.order-box { background: #f0fdf4; border-color: #bbf7d0; }
+.order-box { background: #f0fdf4; border-color: #bbf7d0; max-height: 280px; overflow-y: auto; }
 .preview-title { font-weight: 700; }
 .warning-box { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 8px; border-radius: 7px; font-size: 12px; }
 .order-actions { display: flex; gap: 8px; margin-top: 4px; }
+
+/* G3 live order tracking */
+.order-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.live-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #e5e7eb;
+  color: #4b5563;
+  white-space: nowrap;
+}
+.live-badge.is-live { background: #dcfce7; color: #166534; animation: pulse-live 1.6s ease-in-out infinite; }
+@keyframes pulse-live { 50% { opacity: 0.55; } }
+.status-stepper { display: flex; flex-direction: column; gap: 4px; padding: 8px 0 2px; }
+.step { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.step-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #d1d5db;
+  flex: 0 0 auto;
+}
+.step.done { color: #166534; }
+.step.done .step-dot { background: #22c55e; }
+.step.current { color: #9a3412; font-weight: 700; }
+.step.current .step-dot { background: var(--orange); box-shadow: 0 0 0 3px #fed7aa; }
+.order-timeline {
+  margin-top: 6px;
+  border-top: 1px dashed #bbf7d0;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 110px;
+  overflow-y: auto;
+}
+.timeline-item { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; }
+.timeline-item .mono { color: var(--muted); }
 
 /* G2 preference memory */
 .side-column { display: flex; flex-direction: column; gap: 14px; min-height: 0; }

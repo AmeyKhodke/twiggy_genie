@@ -389,6 +389,9 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
                     try:
                         result = execute_tool(db, user, name, args)
                         yield _sse({"type": "tool_result", "name": name, "ok": True, "result": result})
+                        # G3: push live order snapshot so the UI can start/refresh tracking.
+                        if name in {"place_order", "cancel_order", "track_order"} and isinstance(result, dict) and "status" in result:
+                            yield _sse({"type": "order_status", "order": result})
                         llm_messages.append({
                             "role": "tool",
                             "tool_call_id": tc.get("id"),

@@ -45,8 +45,64 @@ export const placeOrder = (token, confirmationId, budgetConfirmed = false) =>
 
 export const getOrder = (token, orderId) => apiFetch(`/api/orders/${orderId}`, { token });
 
+export const listOrders = (token, limit = 10) =>
+  apiFetch(`/api/orders?limit=${limit}`, { token });
+
 export const cancelOrder = (token, orderId) =>
   apiFetch(`/api/orders/${orderId}/cancel`, { token, method: 'POST' });
+
+/**
+ * G3: Stream GET /api/orders/{orderId}/stream (SSE) for live order status updates.
+ * Returns an AbortController to stop tracking.
+ */
+export function streamOrderStatus({ token, orderId, onEvent, onError }) {
+  const controller = new AbortController();
+  (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/orders/${encodeURIComponent(orderId)}/stream`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'text/event-stream',
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Order tracking failed (${res.status}): ${text}`);
+      }
+      if (!res.body) throw new Error('Streaming response body unavailable');
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let splitIndex;
+        while ((splitIndex = buffer.indexOf('\n\n')) !== -1) {
+          const block = buffer.slice(0, splitIndex);
+          buffer = buffer.slice(splitIndex + 2);
+          for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith('data:')) {
+              const payload = line.slice(5).trim();
+              if (payload) {
+                try {
+                  onEvent(JSON.parse(payload));
+                } catch {
+                  onEvent({ type: 'error', message: `Malformed SSE event: ${payload}` });
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (e) {
+      if (e.name !== 'AbortError' && onError) onError(e);
+    }
+  })();
+  return controller;
+}
 
 export const getPreferences = (token) => apiFetch('/api/preferences', { token });
 

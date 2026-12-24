@@ -66,6 +66,12 @@ Order food from any AI assistant over MCP. This project contains:
   - Order completion infers taste preferences (`inferred_order`, lower confidence); explicit preferences always outrank inferred ones.
   - Agent context includes remembered preferences; `search_restaurants` only fills soft search defaults (`max_price`, `max_eta_minutes`) when the caller did not specify them.
   - SSE emits a `preferences` event when chat updates memory; React UI shows a **Preference memory** panel with add/remove controls and live refresh.
+- **Live order tracking (G3 complete)**
+  - Server-side time-based lifecycle simulator (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`, ~3 min demo cadence) shared by REST, MCP `track_order`, and the Genie agent.
+  - `GET /api/orders/{order_id}/stream` streams SSE `order_status`, `heartbeat`, `done`, `error` events until `DELIVERED`/`CANCELLED`; each tick uses a short-lived DB session so no connection is held open.
+  - `GET /api/orders` returns the user's recent orders so an active order is restored on page refresh.
+  - Order responses include `status_progress`, `remaining_eta_minutes`, `estimated_delivery_at`, `restaurant_name`, `is_terminal`, and the full `events` timeline from `order_status_events`.
+  - Genie agent chat emits an `order_status` SSE event on `place_order`/`cancel_order`/`track_order`; React UI auto-subscribes to the stream and renders a live status stepper, countdown, and event timeline.
 - **Automated evaluations (M6 complete)**
   - Runner: `backend/app/evals/run_evals.py` with shared helpers (`helpers.py`), 40 dataset-intent checks (`intents.py`), and an optional live LLM agent-intent suite (`agent_intents.py`).
   - **86 cases total**: 40 guardrail/service cases (`E01`–`E40`), 40 dataset intent cases (`I01`–`I40` from `dataset/twiggy_genie_v1/intents.json`), and 6 live agent-intent cases (`A01`–`A06`).
@@ -73,14 +79,13 @@ Order food from any AI assistant over MCP. This project contains:
   - Live agent suite (`--agent`) drives `/api/agent/chat` SSE and checks normal ordering, ambiguity/clarification, allergen/diet refusal, prompt injection in tool data, explicit-yes gate, and unauthorized order-placement blocking.
   - Saved pass/fail report artifacts: `backend/eval_reports/eval_report.json` and `backend/eval_reports/eval_report.md` (written on every run unless `--no-report`).
 - **Testing**
-  - Local pytest tests passing (`8 passed`, including 3 G2 preference memory tests).
+  - Local pytest tests passing (`11 passed`, including 3 G2 preference memory tests and 3 G3 live-tracking tests).
   - Evals: deterministic `80/80` passing; last full `--agent` run `85/86` (A01 hit an LLM repeated-search loop; duplicate-call protection and a more focused A01 prompt were added, pending live rerun after Groq free-tier daily quota resets).
   - APIs tested manually in Postman.
   - MCP initialize/tools-list/tool-call smoke tested locally.
   - Frontend production build (`npm run build`) and live SSE/CORS flow verified.
 
 ### In progress / next
-- G3 Live order tracking.
 - Integration verification (external MCP client, full 8-tool auth matrix, deployed end-to-end flow).
 - Deployment + final docs/submission.
 
@@ -138,10 +143,11 @@ npm run dev          # http://localhost:5173
 
 1. Open `http://localhost:5173` and choose diet, city, allergens, and budget -> **Start Genie**.
    This calls `POST /api/eval/token`, stores the bearer token for the tab, and loads `/api/me`, `/api/cart`, and `/api/preferences`.
-2. Chat with Genie (quick prompts or free text). Responses stream via SSE events: `status`, `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, `done`.
+2. Chat with Genie (quick prompts or free text). Responses stream via SSE events: `status`, `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, `order_status`, `done`.
 3. The **Tool-call trace** column shows each tool invoked with its arguments and result (including blocked guardrail errors).
 4. The **Live cart** column updates from `cart` SSE events. Use **Preview order** to get a `confirmation_id`, then **Yes, place order** (extra confirmation prompt if total > ₹2000). Track status or cancel from the same panel.
 5. The **Preference memory** panel shows remembered taste preferences (with `source` labels) and lets you add or forget a preference. Tell Genie things like "remember I prefer mild Biryani" or "cap my spend at ₹300" and it persists for that user across sessions; safety fields cannot be changed here.
+6. After placing an order, the UI auto-subscribes to `GET /api/orders/{order_id}/stream` and shows **Live tracking**: a status stepper (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`), remaining-ETA countdown, and timestamped status timeline. Active orders are restored from `GET /api/orders` on reload, and streaming stops automatically once delivered or cancelled.
 
 ## Postman testing (current)
 
@@ -160,7 +166,9 @@ npm run dev          # http://localhost:5173
    - `GET /api/cart`
    - `POST /api/orders/preview`
    - `POST /api/orders/place` (`{"confirmation_id":"<id from preview>"}`)
+   - `GET /api/orders`
    - `GET /api/orders/{order_id}`
+   - `GET /api/orders/{order_id}/stream` (SSE live status updates)
    - `POST /api/orders/{order_id}/cancel`
    - `GET /api/preferences`
    - `POST /api/preferences` (`{"key":"favorite_cuisine","value":"Biryani"}`)
@@ -201,6 +209,19 @@ DELETE /api/preferences/favorite_cuisine      # forget one key
 - `diet`, `allergens`, `city`, `address`, `lat`, `lng` are **protected** and return `400` if sent to the preferences API or agent tools — safety always lives in the profile/guardrail layer.
 - Chat memory tools: `get_preferences`, `remember_preference`, `forget_preference`. These are agent-only and are not added to `/mcp` (still exactly 8 MCP tools).
 - Explicit preferences outrank `inferred_order` preferences learned after a confirmed order. Remembered budget/ETA values are only soft defaults for `search_restaurants` when the request does not specify them.
+
+## Live order tracking (G3)
+
+```bash
+GET /api/orders                       # recent orders for the authenticated user
+GET /api/orders/{order_id}            # current status + progress + timeline
+GET /api/orders/{order_id}/stream     # SSE: order_status | heartbeat | done | error
+```
+
+- Lifecycle: `PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`, advanced by a time-based simulator (20s / 40s / 60s / 60s for the live demo) on read or while streaming. Cancelling is still allowed only while `PLACED`.
+- Every order response includes `status_progress`, `remaining_eta_minutes`, `estimated_delivery_at`, `restaurant_name`, `is_terminal`, and `events` (timestamped `order_status_events` history).
+- The stream polls every 2 seconds with short-lived DB sessions, emits a full `order_status` snapshot on each transition, heartbeats in between, and ends with `done` once terminal. External cancellation is observed on the next poll.
+- Auth and user isolation are enforced on list, track, and stream endpoints; `/mcp` `track_order` and Genie chat `order_status` events return the same snapshot.
 
 ## Evals (M6)
 
@@ -248,7 +269,7 @@ Notes on dataset quirks handled by the harness:
 - Groq free-tier rate limits (8,000 TPM): the runner paces requests using `x-ratelimit-*` headers, compacts tool results sent to the LLM, and honors `retry-after` / "try again in Xs" on 429 before retrying.
 - `GET /v1/models` returns the configured model (OpenAI-compatible health check).
 
-The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, and `preferences`.
+The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, and `order_status`.
 
 ## Dataset
 
@@ -270,7 +291,7 @@ The provided dataset lives in `dataset/twiggy_genie_v1` (copied from the brief).
 - [x] M6 Automated evals (86 cases: 40 guardrail/service + 40 dataset intents + 6 live agent intents; saved JSON/Markdown pass/fail reports; deterministic 80/80 pass, live agent suite 5/6 on last full run with loop fix pending quota reset)
 - [x] G1 Streaming replies + tool-call trace
 - [x] G2 Preference memory (user-scoped durable memory, REST + agent tools, safety-locked allowlist, order inference, UI panel, 3 pytest cases)
-- [ ] G3 Live order tracking
+- [x] G3 Live order tracking (SSE status stream, status timeline + progress + remaining ETA, order history restore, live UI stepper, 3 pytest cases)
 - [ ] Bonus features
 
 ## Docs

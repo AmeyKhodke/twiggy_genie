@@ -12,7 +12,16 @@ from app.schemas.commerce import AddToCartRequest, SearchRestaurantsRequest, Upd
 from app.utils.geo import estimate_eta_minutes
 
 ACTIVE_ORDER_STATUSES = {"PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"}
+TERMINAL_ORDER_STATUSES = {"DELIVERED", "CANCELLED"}
 STATUS_FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+STATUS_PROGRESS = {
+    "PLACED": 10,
+    "ACCEPTED": 30,
+    "PREPARING": 55,
+    "OUT_FOR_DELIVERY": 80,
+    "DELIVERED": 100,
+    "CANCELLED": 0,
+}
 # Simulator timing (seconds) for demo; short so judges can see progress.
 STATUS_DELAYS_SECONDS = {
     "PLACED": 20,
@@ -20,6 +29,7 @@ STATUS_DELAYS_SECONDS = {
     "PREPARING": 60,
     "OUT_FOR_DELIVERY": 60,
 }
+ORDER_STREAM_POLL_SECONDS = 2.0
 
 
 def utcnow() -> datetime:
@@ -548,26 +558,36 @@ def place_order(db: Session, user: User, confirmation_id: str, budget_confirmed:
     return get_order(db, user, str(order.id))
 
 
-def get_order(db: Session, user: User, order_id: str) -> dict:
-    try:
-        oid = UUID(order_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid order_id") from exc
+def _order_events(db: Session, order: Order) -> list[dict]:
+    rows = db.scalars(
+        select(OrderStatusEvent)
+        .where(OrderStatusEvent.order_id == order.id)
+        .order_by(OrderStatusEvent.created_at.asc(), OrderStatusEvent.id.asc())
+    ).all()
+    return [
+        {"status": e.status, "note": e.note, "created_at": e.created_at}
+        for e in rows
+    ]
 
-    order = db.get(Order, oid)
-    if not order or order.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Order not found")
 
-    order = _advance_order_status_if_due(db, order)
-
+def _order_to_dict(db: Session, order: Order) -> dict:
     items = db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all()
+    restaurant = db.get(Restaurant, order.restaurant_id)
+    progress = STATUS_PROGRESS.get(order.status, 0)
+    eta = order.eta_minutes
+    remaining = round(eta * (100 - progress) / 100) if eta is not None and order.status != "CANCELLED" else None
     return {
         "id": str(order.id),
         "user_id": str(order.user_id),
         "restaurant_id": order.restaurant_id,
+        "restaurant_name": restaurant.name if restaurant else None,
         "status": order.status,
+        "status_progress": progress,
         "total": float(order.total),
-        "eta_minutes": order.eta_minutes,
+        "eta_minutes": eta,
+        "remaining_eta_minutes": remaining,
+        "estimated_delivery_at": order.created_at + timedelta(minutes=eta) if eta is not None else None,
+        "is_terminal": order.status in TERMINAL_ORDER_STATUSES,
         "confirmation_id": str(order.confirmation_id),
         "items": [
             {
@@ -579,9 +599,39 @@ def get_order(db: Session, user: User, order_id: str) -> dict:
             }
             for i in items
         ],
+        "events": _order_events(db, order),
         "created_at": order.created_at,
         "updated_at": order.updated_at,
     }
+
+
+def get_order(db: Session, user: User, order_id: str) -> dict:
+    try:
+        oid = UUID(order_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid order_id") from exc
+
+    order = db.get(Order, oid)
+    if not order or order.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    order = _advance_order_status_if_due(db, order)
+    return _order_to_dict(db, order)
+
+
+def list_orders(db: Session, user: User, limit: int = 10) -> list[dict]:
+    """Recent orders for the authenticated user (used to restore live tracking)."""
+    rows = db.scalars(
+        select(Order)
+        .where(Order.user_id == user.id)
+        .order_by(Order.created_at.desc())
+        .limit(limit)
+    ).all()
+    results = []
+    for order in rows:
+        order = _advance_order_status_if_due(db, order)
+        results.append(_order_to_dict(db, order))
+    return results
 
 
 def cancel_order(db: Session, user: User, order_id: str) -> dict:

@@ -7,11 +7,13 @@ import {
   getMe,
   getOrder,
   getPreferences,
+  listOrders,
   placeOrder,
   previewOrder,
   setPreference,
   deletePreference,
   streamAgentChat,
+  streamOrderStatus,
 } from './api.js';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
@@ -31,7 +33,9 @@ const QUICK_PROMPTS = [
   'What is trending in desserts?',
 ];
 
+const ORDER_STEPS = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 const currency = (n) => `₹${Number(n || 0).toFixed(0)}`;
+const timeLabel = (ts) => (ts ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
 
 export default function App() {
   // Session / profile
@@ -58,7 +62,9 @@ export default function App() {
   const [cart, setCart] = useState({ items: [], subtotal: 0 });
   const [preview, setPreview] = useState(null);
   const [order, setOrder] = useState(null);
+  const [orderLive, setOrderLive] = useState(false);
   const [cartBusy, setCartBusy] = useState(false);
+  const orderStreamRef = useRef(null);
 
   // G2 preference memory
   const [preferences, setPreferences] = useState([]);
@@ -70,9 +76,55 @@ export default function App() {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, busy]);
 
+  // G3: live order status streaming.
+  function stopOrderStream() {
+    orderStreamRef.current?.abort();
+    orderStreamRef.current = null;
+    setOrderLive(false);
+  }
+
+  function startOrderStream(orderId, tok) {
+    stopOrderStream();
+    setOrderLive(true);
+    orderStreamRef.current = streamOrderStatus({
+      token: tok,
+      orderId,
+      onEvent: (ev) => {
+        if (ev.type === 'order_status' && ev.order) {
+          setOrder(ev.order);
+        } else if (ev.type === 'done') {
+          setOrderLive(false);
+        } else if (ev.type === 'error') {
+          setError(ev.message || 'Order tracking error');
+          setOrderLive(false);
+        }
+      },
+      onError: (err) => {
+        setError(err.message);
+        setOrderLive(false);
+      },
+    });
+  }
+
+  function applyOrderSnapshot(snapshot, tok) {
+    if (!snapshot) return;
+    setOrder(snapshot);
+    if (snapshot.is_terminal || snapshot.status === 'CANCELLED' || snapshot.status === 'DELIVERED') {
+      stopOrderStream();
+    } else {
+      startOrderStream(snapshot.id ?? snapshot.order_id, tok);
+    }
+  }
+
+  useEffect(() => () => orderStreamRef.current?.abort(), []);
+
   // Restore an existing token in this browser tab.
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      stopOrderStream();
+      return;
+    }
+    stopOrderStream();
     (async () => {
       try {
         const p = await getMe(token);
@@ -83,6 +135,8 @@ export default function App() {
         setBudget(p.default_budget ? String(p.default_budget) : '');
         setCart(await getCart(token));
         setPreferences((await getPreferences(token)).preferences || []);
+        const orders = await listOrders(token);
+        if (orders.length) applyOrderSnapshot(orders[0], token);
       } catch {
         sessionStorage.removeItem('twiggy_token');
         setToken('');
@@ -114,6 +168,7 @@ export default function App() {
       setMessages([]);
       setTrace([]);
       setPreview(null);
+      stopOrderStream();
       setOrder(null);
     } catch (e) {
       setError(e.message);
@@ -123,6 +178,7 @@ export default function App() {
   }
 
   function startNewSession() {
+    stopOrderStream();
     sessionStorage.removeItem('twiggy_token');
     setToken('');
     setProfile(null);
@@ -179,12 +235,15 @@ export default function App() {
             return copy;
           });
           if (ev.name === 'preview_order' && ev.ok) setPreview(ev.result);
-          if ((ev.name === 'place_order' || ev.name === 'cancel_order') && ev.ok) {
-            setOrder(ev.result);
+          if (['place_order', 'cancel_order', 'track_order'].includes(ev.name) && ev.ok && ev.result?.status) {
+            applyOrderSnapshot(ev.result, token);
           }
           if (ev.name === 'place_order' && ev.ok) {
             getPreferences(token).then((p) => setPreferences(p.preferences || [])).catch(() => {});
           }
+          break;
+        case 'order_status':
+          if (ev.order) applyOrderSnapshot(ev.order, token);
           break;
         case 'preferences':
           setPreferences(ev.preferences || []);
@@ -259,7 +318,7 @@ export default function App() {
     setError('');
     try {
       const placed = await placeOrder(token, preview.confirmation_id, budgetConfirmed);
-      setOrder(placed);
+      applyOrderSnapshot(placed, token);
       setPreview(null);
       setCart(await getCart(token));
       setPreferences((await getPreferences(token)).preferences || []);
@@ -291,7 +350,7 @@ export default function App() {
     setCartBusy(true);
     setError('');
     try {
-      setOrder(await getOrder(token, orderId));
+      applyOrderSnapshot(await getOrder(token, orderId), token);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -305,7 +364,7 @@ export default function App() {
     setCartBusy(true);
     setError('');
     try {
-      setOrder(await cancelOrder(token, orderId));
+      applyOrderSnapshot(await cancelOrder(token, orderId), token);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -609,9 +668,55 @@ export default function App() {
 
               {order && (
                 <div className="order-box">
-                  <div className="preview-title">Order {order.id ?? order.order_id}</div>
-                  <div className="order-status">Status: <strong>{order.status}</strong></div>
-                  <div className="muted small">ETA {order.eta_minutes} min · {currency(order.total)}</div>
+                  <div className="order-head">
+                    <div className="preview-title">Order {order.id ?? order.order_id}</div>
+                    {orderLive ? (
+                      <span className="live-badge is-live">● Live tracking</span>
+                    ) : (
+                      <span className="live-badge">{order.status === 'CANCELLED' ? 'Cancelled' : 'Completed'}</span>
+                    )}
+                  </div>
+                  <div className="order-status">
+                    Status: <strong>{order.status}</strong>
+                    {typeof order.status_progress === 'number' && ` · ${order.status_progress}%`}
+                  </div>
+                  <div className="muted small">
+                    {order.restaurant_name ? `${order.restaurant_name} · ` : ''}
+                    {order.remaining_eta_minutes != null && order.status !== 'CANCELLED'
+                      ? `~${order.remaining_eta_minutes} min left`
+                      : `ETA ${order.eta_minutes} min`}
+                    {' · '}{currency(order.total)}
+                  </div>
+
+                  {order.status === 'CANCELLED' ? (
+                    <div className="warning-box">This order was cancelled.</div>
+                  ) : (
+                    <div className="status-stepper">
+                      {ORDER_STEPS.map((step, idx) => {
+                        const currentIdx = ORDER_STEPS.indexOf(order.status);
+                        const state = idx < currentIdx ? 'done' : idx === currentIdx ? 'current' : '';
+                        return (
+                          <div key={step} className={`step ${state}`}>
+                            <span className="step-dot" />
+                            <span>{step.replace('_', ' ')}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {Array.isArray(order.events) && order.events.length > 0 && (
+                    <div className="order-timeline">
+                      {order.events.map((e, i) => (
+                        <div key={`${e.status}-${i}`} className="timeline-item">
+                          <span className="mono">{timeLabel(e.created_at)}</span>
+                          <strong>{e.status}</strong>
+                          <span className="muted">{e.note || ''}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="order-actions">
                     <button className="btn btn-ghost small-btn" onClick={doTrack} disabled={cartBusy}>
                       Refresh status

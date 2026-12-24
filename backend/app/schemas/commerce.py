@@ -116,14 +116,26 @@ class OrderItemOut(BaseModel):
     line_total: float
 
 
+class OrderStatusEventOut(BaseModel):
+    status: str
+    note: str | None = None
+    created_at: datetime
+
+
 class OrderOut(BaseModel):
     id: str
     user_id: str
     restaurant_id: str
+    restaurant_name: str | None = None
     status: str
+    status_progress: int = 0
     total: float
     eta_minutes: int | None = None
+    remaining_eta_minutes: int | None = None
+    estimated_delivery_at: datetime | None = None
+    is_terminal: bool = False
     confirmation_id: str
     items: list[OrderItemOut]
+    events: list[OrderStatusEventOut] = []
     created_at: datetime
     updated_at: datetime
