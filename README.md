@@ -88,8 +88,8 @@ Order food from any AI assistant over MCP. This project contains:
   - MCP initialize/tools-list/tool-call verified both locally and live against Render (`https://twiggy-genie-backend-r5el.onrender.com/mcp`) using `app.evals.verify_live_mcp` (8-tool auth matrix + allergen guardrail + confirmation gate + full order/cancel flow).
   - Frontend production build (`npm run build`) and live Render + Vercel SSE/CORS flow verified.
 
-### In progress / next
-- Add your exact live Vercel frontend URL to `README.md` (and push the latest commits so Render + Vercel serve the newest updates).
+### Status summary
+- All mandatory (`M1`–`M6`), good-to-have (`G1`–`G3`), and 3 bonus features are implemented, tested locally and live on Render + Vercel.
 
 ## Required contract (locked)
 
@@ -314,11 +314,11 @@ The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `a
 
 ## Deployment (Render + Vercel)
 
+- **Live Frontend (Vercel):** `https://twiggy-genie-two-livid.vercel.app/`
 - **Live Backend (Render):** `https://twiggy-genie-backend-r5el.onrender.com`
   - Health: `https://twiggy-genie-backend-r5el.onrender.com/health`
   - Eval token: `POST https://twiggy-genie-backend-r5el.onrender.com/api/eval/token`
   - MCP endpoint: `https://twiggy-genie-backend-r5el.onrender.com/mcp`
-- **Frontend (Vercel):** Deployed from `frontend/` (`VITE_API_BASE=https://twiggy-genie-backend-r5el.onrender.com`).
 
 A Render Blueprint (`render.yaml`) is included: it provisions Postgres and the FastAPI/MCP
 web service (tables + 120 restaurants / 3000 dishes are created and seeded automatically
@@ -327,7 +327,7 @@ on first startup if empty).
 1. Push this repo to GitHub (public, no `.env` or `walkthrough.md` committed).
 2. Render Dashboard -> **New -> Blueprint** -> pick `AmeyKhodke/twiggy_genie`.
    Set `JWT_SECRET`, `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_API_KEY`,
-   `LLM_MODEL`, `LLM_FALLBACK_MODEL`, and `FRONTEND_URL=<your Vercel URL>` in the service environment.
+   `LLM_MODEL`, `LLM_FALLBACK_MODEL`, and `FRONTEND_URL=https://twiggy-genie-two-livid.vercel.app` in the service environment.
 3. Vercel -> **Add New -> Project** -> import the repo with **Root Directory = `frontend`**.
    Set `VITE_API_BASE=https://twiggy-genie-backend-r5el.onrender.com` (build-time env var) and deploy.
    `frontend/vercel.json` builds `npm run build` and serves `dist/`.
@@ -365,7 +365,7 @@ PUT    /api/me          # same as PATCH
 - [x] G2 Preference memory (user-scoped durable memory, REST + agent tools, safety-locked allowlist, order inference, UI panel, 3 pytest cases)
 - [x] G3 Live order tracking (SSE status stream, status timeline + progress + remaining ETA, order history restore, live UI stepper, 3 pytest cases)
 - [x] Integration verification (external MCP client verified locally via `test_mcp_client.py` + MCP Inspector and live against Render `https://twiggy-genie-backend-r5el.onrender.com/mcp` via `app.evals.verify_live_mcp`)
-- [~] Deployment + final docs/submission (Render backend live; push latest changes and add final Vercel frontend URL)
+- [x] Deployment + final docs/submission (Frontend live at `https://twiggy-genie-two-livid.vercel.app/` and Backend + Postgres + MCP live at `https://twiggy-genie-backend-r5el.onrender.com`)
 - [x] Bonus: Hinglish understanding & replies (Genie understands Hinglish queries like "300 ke andar spicy veg bhejo, peanut mat daalna" and mirrors language)
 - [x] Bonus: Time-of-day / weather-aware suggestions (IST meal slot + seasonal context injected into agent; "What should I eat right now?" grounded by tools)
 - [x] Bonus: Voice ordering (browser Web Speech API mic input + read-aloud toggle; no extra backend key)
