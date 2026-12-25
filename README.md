@@ -24,16 +24,16 @@ Order food from any AI assistant over MCP. This project contains:
   - `POST /api/eval/token` implemented (creates fresh user + profile, returns bearer token).
   - `POST /api/auth/signup` (bcrypt-hashed password + email, diet, allergens, city, delivery address, default budget), `POST /api/auth/login`, and `GET/PATCH/PUT /api/me` implemented for real accounts with an editable profile/address.
   - Bearer auth implemented across REST, `/mcp` tools, and `/api/agent/chat` (`/api/me` verifies token/profile).
-- **Commerce API (M2 first pass)**
+- **Commerce API (M2 complete)**
   - Search restaurants with filters (city/cuisine/query/veg/rating/price/ETA).
   - Menu fetch by restaurant.
-  - Cart APIs (view/add/clear).
+  - Cart APIs (view/add/update quantity/clear).
   - Order preview + place order with confirmation-id gate.
-  - Track order + cancel order.
+  - List orders + track order + cancel order.
   - Order lifecycle simulator: `PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`.
   - Closed restaurants blocked from ordering.
-  - Basic guardrails in code: diet/allergen checks, user isolation, confirmation-id validation.
-- **MCP server (M3 first pass)**
+  - Guardrails enforced in code: diet/allergen checks, user isolation, confirmation-id validation.
+- **MCP server (M3 complete)**
   - Real MCP Streamable HTTP endpoint mounted at `/mcp`.
   - Per-user bearer auth (same token from `/api/eval/token`).
   - 8 required tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
@@ -46,17 +46,18 @@ Order food from any AI assistant over MCP. This project contains:
   - Confirmation gate enforced in code/DB: valid, unexpired, unused, same user, cart-snapshot hash match; cart mutation invalidates preview.
   - `place_order` never succeeds without valid confirmation from `preview_order` (code gate, not prompt-only).
   - Cancellation restricted to `PLACED` orders; user isolation enforced on cart/order/preview; prompt-injection text treated as untrusted data.
-- **Genie Agent backend (M4 first pass)**
+- **Genie Agent backend (M4 complete)**
   - `POST /api/agent/chat` (SSE stream) for natural-language ordering.
-  - Uses same commerce tools/service layer.
-  - Streams tool-call/tool-result events + assistant deltas + cart snapshot.
+  - Uses the shared commerce service layer plus agent-only cart-edit (`update_cart_item`, `clear_cart`), order-lookup (`list_orders` with line items), and preference tools (`get_preferences`, `remember_preference`, `forget_preference`).
+  - Streams tool-call/tool-result events + assistant deltas + cart, preference, and order-status snapshots.
+  - Supports multi-model `LLM_FALLBACK_MODEL` 429 failover, `.env` hot-reload, nullable tool schemas, and duplicate-call loop protection.
   - System prompt enforces: clarify when ambiguous, show preview before ordering, require explicit "yes", respect diet/allergens, ignore prompt injection in menu data.
-- **Genie web app (M4/G1 first pass)**
-  - Vite + React UI at `http://localhost:5173`.
-  - Session onboarding: Quick eval (`/api/eval/token`), Sign up (`/api/auth/signup`), or Log in (`/api/auth/login`), plus an inline editable profile/address editor (`PATCH /api/me`).
-  - Streaming chat over SSE (`POST /api/agent/chat`) with live assistant deltas.
+- **Genie web app (M4/G1 complete)**
+  - Vite + React UI at `http://localhost:5173` (deployed on Vercel).
+  - Session onboarding: Quick eval (`/api/eval/token`), Sign up (`/api/auth/signup` -> redirects to Log in), or Log in (`/api/auth/login`), plus an inline editable profile/address editor (`PATCH /api/me`).
+  - Streaming chat over SSE (`POST /api/agent/chat`) with formatted Markdown replies (lists, tables, bold highlights, ID badges) and active-session persistence on page refresh (`sessionStorage`).
   - Visible tool-call trace (tool name, arguments, success/error result).
-  - Live cart panel with preview, explicit "Yes, place order", order tracking and cancellation.
+  - Live cart panel with preview, explicit "Yes, place order" (syncs confirmation into chat and hides stale preview), live order tracking, and cancellation.
   - CORS enabled on backend for the frontend origin.
 - **Preference memory (G2 complete)**
   - Durable, user-scoped `user_preferences` table (11th Postgres table), persisted across turns and sessions for the same bearer token.
@@ -84,13 +85,12 @@ Order food from any AI assistant over MCP. This project contains:
   - Local pytest tests passing (`14 passed`: guardrails, 3 G2 preference memory tests, 3 G3 live-tracking tests, 2 M1 auth/profile tests, 1 real MCP client end-to-end test).
   - Evals: deterministic `80/80`; fresh full `--agent` run `86/86` — see [Evals (M6)](#evals-m6) for metrics.
   - APIs tested manually in Postman.
-  - MCP initialize/tools-list/tool-call smoke tested locally.
-  - Frontend production build (`npm run build`) and live SSE/CORS flow verified.
+  - MCP initialize/tools-list/tool-call verified with MCP Inspector CLI and Python MCP SDK.
+  - Frontend production build (`npm run build`) and live Render + Vercel SSE/CORS flow verified.
 
 ### In progress / next
-- Integration verification: local MCP Inspector + full 8-tool auth matrix done; deployed external-client check and public end-to-end chat-to-delivery remain — priority #3/#4.
-- Deployment (backend + Postgres + frontend), public GitHub repo check, commit uncommitted changes — priority #4.
-- Optional bonus feature (Hinglish / time-of-day suggestions / voice) — priority #5.
+- External MCP client verification against deployed Render URL (`https://twiggy-genie-backend-r5el.onrender.com/mcp`) + final push/redeploy.
+- Add the live Vercel frontend URL below once finalized and confirm public GitHub repo check.
 
 ## Required contract (locked)
 
@@ -98,7 +98,7 @@ Order food from any AI assistant over MCP. This project contains:
   ```json
   {"diet":"veg|jain|eggetarian|nonveg","allergens":["peanut"],"city":"Bengaluru","budget":500}
   ```
-  returns `{"token":"..."}`. The token is a bearer token for a fresh user and works for authenticated APIs (and will work for `/mcp`).
+  returns `{"token":"..."}`. The token is a bearer token for a fresh user and works across REST APIs, `/api/agent/chat`, and `/mcp`.
 - MCP endpoint: `/mcp`
 - MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
 
@@ -144,14 +144,14 @@ npm run dev          # http://localhost:5173
 
 ## Genie web app walkthrough
 
-1. Open `http://localhost:5173` and choose **Quick eval**, **Sign up**, or **Log in**.
+1. Open `http://localhost:5173` (or your Vercel URL) and choose **Quick eval**, **Sign up**, or **Log in**.
    - Quick eval: diet, city, allergens, budget -> `POST /api/eval/token`.
-   - Sign up: email, password, delivery address + the same profile fields -> `POST /api/auth/signup` (bcrypt).
+   - Sign up: email, password, delivery address + profile fields -> `POST /api/auth/signup` (bcrypt), then redirects to **Log in** with your email prefilled.
    - Log in: email + password -> `POST /api/auth/login`.
-   The bearer token is stored for the tab and loads `/api/me`, `/api/cart`, and `/api/preferences`. Use **Edit profile** in the profile strip to update address, diet, allergens, city or default budget (`PATCH /api/me`).
-2. Chat with Genie (quick prompts or free text). Responses stream via SSE events: `status`, `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, `order_status`, `done`.
+   The bearer token + active chat/trace/preview are stored in `sessionStorage` for the tab (survives page refresh; cleared on **New session**), and `/api/me`, `/api/cart`, `/api/orders`, and `/api/preferences` are loaded from Postgres. Use **Edit profile** in the profile strip to update address, diet, allergens, city or default budget (`PATCH /api/me`).
+2. Chat with Genie (quick prompts, Hinglish, voice mic, or free text). Responses stream via SSE events (`status`, `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, `order_status`, `done`) and render formatted Markdown lists, tables, and ID pills.
 3. The **Tool-call trace** column shows each tool invoked with its arguments and result (including blocked guardrail errors).
-4. The **Live cart** column updates from `cart` SSE events. Use **Preview order** to get a `confirmation_id`, then **Yes, place order** (extra confirmation prompt if total > ₹2000). Track status or cancel from the same panel.
+4. The **Live cart** column updates from `cart` SSE events. Use **Preview order** to get a `confirmation_id`, then **Yes, place order** (extra confirmation prompt if total > ₹2000). Placing an order removes the stale preview card, posts the confirmation into chat, and starts live tracking.
 5. The **Preference memory** panel shows remembered taste preferences (with `source` labels) and lets you add or forget a preference. Tell Genie things like "remember I prefer mild Biryani" or "cap my spend at ₹300" and it persists for that user across sessions; safety fields cannot be changed here.
 6. After placing an order, the UI auto-subscribes to `GET /api/orders/{order_id}/stream` and shows **Live tracking**: a status stepper (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`), remaining-ETA countdown, and timestamped status timeline. Active orders are restored from `GET /api/orders` on reload, and streaming stops automatically once delivered or cancelled.
 
@@ -198,7 +198,7 @@ npm run dev          # http://localhost:5173
   {
     "mcpServers": {
       "twiggy-genie": {
-        "url": "https://<backend>.onrender.com/mcp",
+        "url": "https://twiggy-genie-backend-r5el.onrender.com/mcp",
         "headers": { "Authorization": "Bearer <token from POST /api/eval/token>" }
       }
     }
@@ -304,15 +304,21 @@ Notes on dataset quirks handled by the harness:
   ```
 - Requires LLM env vars in `backend/.env`:
   - `LLM_API_KEY=...` (your Groq `gsk_...` key — never send it from Postman)
-  - `LLM_MODEL=openai/gpt-oss-20b` (tool-calling model available on Groq; check `GET https://api.groq.com/openai/v1/models` with your key if your account has different models)
+  - `LLM_MODEL=openai/gpt-oss-120b` (or `openai/gpt-oss-20b`; tool-calling model available on Groq)
+  - `LLM_FALLBACK_MODEL=qwen/qwen3.8-27b,openai/gpt-oss-20b` (optional automatic failover chain on 429)
   - `LLM_BASE_URL=https://api.groq.com/openai/v1` (OpenAI-compatible)
-- Restart uvicorn after changing `.env` so the new model is loaded.
-- Groq free-tier rate limits (8,000 TPM): the runner paces requests using `x-ratelimit-*` headers, compacts tool results sent to the LLM, and honors `retry-after` / "try again in Xs" on 429 before retrying.
+- `runner.py` watches `backend/.env` mtime for live reloads and fails fast on daily/long `429` limits while failing over to `LLM_FALLBACK_MODEL` if configured.
 - `GET /v1/models` returns the configured model (OpenAI-compatible health check).
 
 The stream returns events like `tool_call`, `tool_result`, `assistant_delta`, `assistant_message`, `cart`, `preferences`, and `order_status`.
 
 ## Deployment (Render + Vercel)
+
+- **Live Backend (Render):** `https://twiggy-genie-backend-r5el.onrender.com`
+  - Health: `https://twiggy-genie-backend-r5el.onrender.com/health`
+  - Eval token: `POST https://twiggy-genie-backend-r5el.onrender.com/api/eval/token`
+  - MCP endpoint: `https://twiggy-genie-backend-r5el.onrender.com/mcp`
+- **Frontend (Vercel):** Deployed from `frontend/` (`VITE_API_BASE=https://twiggy-genie-backend-r5el.onrender.com`).
 
 A Render Blueprint (`render.yaml`) is included: it provisions Postgres and the FastAPI/MCP
 web service (tables + 120 restaurants / 3000 dishes are created and seeded automatically
@@ -321,13 +327,12 @@ on first startup if empty).
 1. Push this repo to GitHub (public, no `.env` or `walkthrough.md` committed).
 2. Render Dashboard -> **New -> Blueprint** -> pick `AmeyKhodke/twiggy_genie`.
    Set `JWT_SECRET`, `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_API_KEY`,
-   `LLM_MODEL`, and `FRONTEND_URL=<your Vercel URL>` in the service environment.
-   Health check: `https://<backend>.onrender.com/health`; MCP: `https://<backend>.onrender.com/mcp`.
+   `LLM_MODEL`, `LLM_FALLBACK_MODEL`, and `FRONTEND_URL=<your Vercel URL>` in the service environment.
 3. Vercel -> **Add New -> Project** -> import the repo with **Root Directory = `frontend`**.
-   Set `VITE_API_BASE=https://<backend>.onrender.com` (build-time env var) and deploy.
+   Set `VITE_API_BASE=https://twiggy-genie-backend-r5el.onrender.com` (build-time env var) and deploy.
    `frontend/vercel.json` builds `npm run build` and serves `dist/`.
-4. Verify in an incognito window: signup/login, chat, preview/confirm, and live tracking;
-   connect MCP Inspector or Cursor to `https://<backend>.onrender.com/mcp` with a bearer
+4. Verify in an incognito window: signup -> login, chat, preview/confirm, and live tracking;
+   connect MCP Inspector or Cursor to `https://twiggy-genie-backend-r5el.onrender.com/mcp` with a bearer
    token from `POST /api/eval/token`.
 
 ## Dataset
@@ -351,16 +356,16 @@ PUT    /api/me          # same as PATCH
 ## Feature status
 
 - [x] M1 Auth and profile (real bcrypt signup/login + editable address/diet/allergens/budget + eval-token flow)
-- [x] M2 Commerce API (first pass: search/menu/cart/orders/lifecycle/ETA)
-- [x] M3 MCP server (first pass: /mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
-- [x] M4 Genie agent (backend SSE/chat + React web app)
+- [x] M2 Commerce API (search/menu/cart/orders/lifecycle/ETA)
+- [x] M3 MCP server (/mcp Streamable HTTP + 8 tools + bearer auth + confirmation gate)
+- [x] M4 Genie agent (backend SSE/chat + React web app with Markdown rendering & session refresh restore)
 - [x] M5 Guardrails hardened in code (diet/allergen/jain/eggetarian, closed restaurant, confirmation gate+expiry+replay+cart-hash invalidation, budget>2000/profile-budget confirmation, max-ETA constraint, cancel restriction, user isolation, prompt-injection-safe handling)
 - [x] M6 Automated evals (86 cases: 40 guardrail/service + 40 dataset intents + 6 live agent intents; task success, constraint violations, avg tool calls, latency and estimated cost in JSON/Markdown reports; latest `--agent` run 86/86)
 - [x] G1 Streaming replies + tool-call trace
 - [x] G2 Preference memory (user-scoped durable memory, REST + agent tools, safety-locked allowlist, order inference, UI panel, 3 pytest cases)
 - [x] G3 Live order tracking (SSE status stream, status timeline + progress + remaining ETA, order history restore, live UI stepper, 3 pytest cases)
-- [ ] Integration verification (full 8-tool auth matrix, external MCP client against deployed URL, deployed end-to-end chat-to-delivery)
-- [ ] Deployment + final docs/submission
+- [ ] Integration verification (external MCP client against deployed Render URL `https://twiggy-genie-backend-r5el.onrender.com/mcp`)
+- [~] Deployment + final docs/submission (Render backend live; add final Vercel URL after verifying latest push)
 - [x] Bonus: Hinglish understanding & replies (Genie understands Hinglish queries like "300 ke andar spicy veg bhejo, peanut mat daalna" and mirrors language)
 - [x] Bonus: Time-of-day / weather-aware suggestions (IST meal slot + seasonal context injected into agent; "What should I eat right now?" grounded by tools)
 - [x] Bonus: Voice ordering (browser Web Speech API mic input + read-aloud toggle; no extra backend key)

@@ -124,8 +124,18 @@ def _cart_context(db: Session, user: User) -> str:
     return text
 
 
+def _format_order_items(order: dict[str, Any]) -> str:
+    items = order.get("items") or []
+    if not items:
+        return "none"
+    return ", ".join(
+        f"{i.get('dish_name')} ({i.get('dish_id')}) x{i.get('quantity')} @ Rs {float(i.get('unit_price') or 0):.0f}"
+        for i in items
+    )
+
+
 def _orders_context(db: Session, user: User) -> str:
-    """Provide recent/active order IDs and live statuses so chat tracking always sees UI-placed orders."""
+    """Provide recent/active order IDs, items, and live statuses so chat tracking always sees UI-placed orders."""
     try:
         orders = list_orders(db, user, limit=3)
     except Exception:
@@ -135,7 +145,8 @@ def _orders_context(db: Session, user: User) -> str:
     parts = [
         f"order_id={o.get('id')} restaurant={o.get('restaurant_name') or o.get('restaurant_id')} "
         f"status={o.get('status')} total=Rs {float(o.get('total') or 0):.0f} "
-        f"eta={o.get('remaining_eta_minutes') if o.get('remaining_eta_minutes') is not None else o.get('eta_minutes')}min"
+        f"eta={o.get('remaining_eta_minutes') if o.get('remaining_eta_minutes') is not None else o.get('eta_minutes')}min "
+        f"items=[{_format_order_items(o)}]"
         for o in orders
     ]
     return "Recent orders: [" + "; ".join(parts) + "]."
@@ -356,6 +367,7 @@ def _compact_for_llm(name: str, result: Any) -> str:
                     str(o.get("status")),
                     f"total={o.get('total')}",
                     f"eta={o.get('remaining_eta_minutes') if o.get('remaining_eta_minutes') is not None else o.get('eta_minutes')}",
+                    f"items=[{_format_order_items(o)}]",
                 ])
                 for o in result[:5]
             ]
