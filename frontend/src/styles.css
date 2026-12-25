@@ -209,7 +209,23 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   word-break: break-word;
 }
 .msg-user .msg-body { background: var(--orange); color: #fff; border-bottom-right-radius: 3px; }
-.msg-assistant .msg-body { background: #f3f4f6; color: var(--ink); border-bottom-left-radius: 3px; }
+.msg-assistant .msg-body { background: #f3f4f6; color: var(--ink); border-bottom-left-radius: 3px; white-space: normal; }
+.md-content { display: flex; flex-direction: column; gap: 8px; }
+.md-p { margin: 0; }
+.md-heading { font-weight: 700; font-size: 14px; color: var(--ink); }
+.md-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.md-code {
+  background: rgba(15, 23, 42, 0.07);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 12px;
+  word-break: break-all;
+}
+.md-table-wrap { overflow-x: auto; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
+.md-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.md-table th, .md-table td { padding: 6px 9px; text-align: left; border-bottom: 1px solid var(--border); }
+.md-table th { background: #f9fafb; font-weight: 700; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; }
+.md-table tr:last-child td { border-bottom: none; }
 .status-line { font-size: 12px; color: var(--orange-dark); padding-left: 4px; }
 
 .empty-state { margin: auto; text-align: center; padding: 16px; }

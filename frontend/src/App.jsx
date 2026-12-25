@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import MarkdownMessage from './MarkdownMessage.jsx';
 import {
   cancelOrder,
   clearCart,
@@ -813,7 +814,11 @@ export default function App() {
                 {messages.map((m) => (
                   <div key={m.id} className={`msg msg-${m.role}`}>
                     <div className="msg-label">{m.role === 'user' ? 'You' : 'Genie'}</div>
-                    <div className="msg-body">{m.content || (busy ? '…' : '')}</div>
+                    <div className="msg-body">
+                      {m.role === 'assistant'
+                        ? (m.content ? <MarkdownMessage content={m.content} /> : (busy ? '…' : ''))
+                        : m.content}
+                    </div>
                   </div>
                 ))}
                 {busy && statusText && <div className="status-line">⏳ {statusText}</div>}
