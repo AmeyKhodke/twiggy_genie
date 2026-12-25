@@ -48,7 +48,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+class _McpTrailingSlashMiddleware:
+    """Serve /mcp directly without a 307 redirect to /mcp/ for strict MCP clients."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path") == "/mcp":
+            scope = {**scope, "path": "/mcp/", "raw_path": b"/mcp/"}
+        await self.app(scope, receive, send)
+
+
 _frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+app.add_middleware(_McpTrailingSlashMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(dict.fromkeys([

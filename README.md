@@ -85,12 +85,11 @@ Order food from any AI assistant over MCP. This project contains:
   - Local pytest tests passing (`14 passed`: guardrails, 3 G2 preference memory tests, 3 G3 live-tracking tests, 2 M1 auth/profile tests, 1 real MCP client end-to-end test).
   - Evals: deterministic `80/80`; fresh full `--agent` run `86/86` — see [Evals (M6)](#evals-m6) for metrics.
   - APIs tested manually in Postman.
-  - MCP initialize/tools-list/tool-call verified with MCP Inspector CLI and Python MCP SDK.
+  - MCP initialize/tools-list/tool-call verified both locally and live against Render (`https://twiggy-genie-backend-r5el.onrender.com/mcp`) using `app.evals.verify_live_mcp` (8-tool auth matrix + allergen guardrail + confirmation gate + full order/cancel flow).
   - Frontend production build (`npm run build`) and live Render + Vercel SSE/CORS flow verified.
 
 ### In progress / next
-- External MCP client verification against deployed Render URL (`https://twiggy-genie-backend-r5el.onrender.com/mcp`) + final push/redeploy.
-- Add the live Vercel frontend URL below once finalized and confirm public GitHub repo check.
+- Add your exact live Vercel frontend URL to `README.md` (and push the latest commits so Render + Vercel serve the newest updates).
 
 ## Required contract (locked)
 
@@ -214,7 +213,8 @@ npm run dev          # http://localhost:5173
   - `track_order`
   - `cancel_order`
 
-**Verified with real MCP clients (local):**
+**Verified with real MCP clients (local & live Render):**
+- **Live Render verification script** (`cd backend && .\.venv\Scripts\python.exe -u -m app.evals.verify_live_mcp --base-url https://twiggy-genie-backend-r5el.onrender.com`): verified `/health`, `/api/eval/token`, exact 8-tool discovery, 8-tool missing/invalid bearer auth rejection, `add_to_cart` allergen block (`D0706`), early `place_order` confirmation gate, `add_to_cart -> view_cart -> preview_order -> place_order -> replay block -> track_order -> cancel_order` end-to-end against the deployed Render server.
 - **MCP Inspector CLI** (`npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8000/mcp --method tools/list --header "Authorization: Bearer <token>"`) discovered exactly the 8 tools; `tools/call` drove the complete flow `search_restaurants -> get_menu -> add_to_cart -> view_cart -> preview_order -> place_order -> track_order -> cancel_order` with live status transitions.
 - **Official MCP Python Streamable HTTP client** (`backend/tests/test_mcp_client.py`, started via real uvicorn): 8-tool auth matrix (missing + invalid bearer token rejected on every tool), exact 8-tool discovery, allergen guardrail, confirmation-gate rejection before preview and replay rejection after place, plus full order flow.
 
@@ -364,8 +364,8 @@ PUT    /api/me          # same as PATCH
 - [x] G1 Streaming replies + tool-call trace
 - [x] G2 Preference memory (user-scoped durable memory, REST + agent tools, safety-locked allowlist, order inference, UI panel, 3 pytest cases)
 - [x] G3 Live order tracking (SSE status stream, status timeline + progress + remaining ETA, order history restore, live UI stepper, 3 pytest cases)
-- [ ] Integration verification (external MCP client against deployed Render URL `https://twiggy-genie-backend-r5el.onrender.com/mcp`)
-- [~] Deployment + final docs/submission (Render backend live; add final Vercel URL after verifying latest push)
+- [x] Integration verification (external MCP client verified locally via `test_mcp_client.py` + MCP Inspector and live against Render `https://twiggy-genie-backend-r5el.onrender.com/mcp` via `app.evals.verify_live_mcp`)
+- [~] Deployment + final docs/submission (Render backend live; push latest changes and add final Vercel frontend URL)
 - [x] Bonus: Hinglish understanding & replies (Genie understands Hinglish queries like "300 ke andar spicy veg bhejo, peanut mat daalna" and mirrors language)
 - [x] Bonus: Time-of-day / weather-aware suggestions (IST meal slot + seasonal context injected into agent; "What should I eat right now?" grounded by tools)
 - [x] Bonus: Voice ordering (browser Web Speech API mic input + read-aloud toggle; no extra backend key)
