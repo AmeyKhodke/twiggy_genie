@@ -41,6 +41,26 @@ const QUICK_PROMPTS = [
 const ORDER_STEPS = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 const currency = (n) => `₹${Number(n || 0).toFixed(0)}`;
 const timeLabel = (ts) => (ts ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+const UI_SESSION_KEY = 'twiggy_session_ui';
+
+function loadSessionUi(tok) {
+  if (!tok || typeof window === 'undefined') return { messages: [], trace: [], preview: null };
+  try {
+    const raw = sessionStorage.getItem(UI_SESSION_KEY);
+    if (!raw) return { messages: [], trace: [], preview: null };
+    const parsed = JSON.parse(raw);
+    if (parsed?.token !== tok) return { messages: [], trace: [], preview: null };
+    return {
+      messages: Array.isArray(parsed.messages)
+        ? parsed.messages.filter((m) => m?.content && String(m.content).trim())
+        : [],
+      trace: Array.isArray(parsed.trace) ? parsed.trace : [],
+      preview: parsed.preview || null,
+    };
+  } catch {
+    return { messages: [], trace: [], preview: null };
+  }
+}
 
 export default function App() {
   // Session / profile
@@ -61,14 +81,16 @@ export default function App() {
   const [editingProfile, setEditingProfile] = useState(false);
 
   // Chat
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => loadSessionUi(token).messages);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusText, setStatusText] = useState('');
   const [error, setError] = useState('');
   const abortRef = useRef(null);
   const chatEndRef = useRef(null);
-  const traceSeq = useRef(0);
+  const traceSeq = useRef(
+    loadSessionUi(token).trace.reduce((mx, t) => Math.max(mx, Number(t?.id) || 0), 0)
+  );
 
   // Bonus: voice ordering (speech-in + speech-out, browser Web Speech API)
   const [listening, setListening] = useState(false);
@@ -81,9 +103,9 @@ export default function App() {
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
   // Tools / cart / order
-  const [trace, setTrace] = useState([]);
+  const [trace, setTrace] = useState(() => loadSessionUi(token).trace);
   const [cart, setCart] = useState({ items: [], subtotal: 0 });
-  const [preview, setPreview] = useState(null);
+  const [preview, setPreview] = useState(() => loadSessionUi(token).preview);
   const [order, setOrder] = useState(null);
   const [orderLive, setOrderLive] = useState(false);
   const [cartBusy, setCartBusy] = useState(false);
@@ -98,6 +120,17 @@ export default function App() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, busy]);
+
+  // Persist active session chat/trace/preview across page refreshes in this tab.
+  useEffect(() => {
+    if (!token) return;
+    try {
+      const cleanMsgs = messages.filter((m) => m?.content && String(m.content).trim());
+      sessionStorage.setItem(UI_SESSION_KEY, JSON.stringify({ token, messages: cleanMsgs, trace, preview }));
+    } catch {
+      /* ignore quota errors */
+    }
+  }, [token, messages, trace, preview]);
 
   // G3: live order status streaming.
   function stopOrderStream() {
@@ -168,6 +201,7 @@ export default function App() {
         if (orders.length) applyOrderSnapshot(orders[0], token);
       } catch {
         sessionStorage.removeItem('twiggy_token');
+        sessionStorage.removeItem(UI_SESSION_KEY);
         setToken('');
         setProfile(null);
       }
@@ -190,6 +224,7 @@ export default function App() {
         ...(budget ? { budget: Number(budget) } : {}),
       };
       const res = await createEvalToken(payload);
+      sessionStorage.removeItem(UI_SESSION_KEY);
       sessionStorage.setItem('twiggy_token', res.token);
       setToken(res.token);
       setProfile(await getMe(res.token));
@@ -230,6 +265,7 @@ export default function App() {
         return;
       }
       const res = await login(email.trim(), password);
+      sessionStorage.removeItem(UI_SESSION_KEY);
       sessionStorage.setItem('twiggy_token', res.token);
       setToken(res.token);
       setPassword('');
@@ -272,6 +308,7 @@ export default function App() {
   function startNewSession() {
     stopOrderStream();
     sessionStorage.removeItem('twiggy_token');
+    sessionStorage.removeItem(UI_SESSION_KEY);
     setToken('');
     setProfile(null);
     setMessages([]);
