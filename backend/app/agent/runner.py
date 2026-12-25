@@ -152,12 +152,28 @@ def _orders_context(db: Session, user: User) -> str:
     return "Recent orders: [" + "; ".join(parts) + "]."
 
 
+def _ist_tz():
+    try:
+        return ZoneInfo("Asia/Kolkata")
+    except (ZoneInfoNotFoundError, Exception):
+        return timezone(timedelta(hours=5, minutes=30))
+
+
+def _to_ist_label(value: Any) -> str | None:
+    if value is None:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00")) if not isinstance(value, datetime) else value
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_ist_tz()).strftime("%I:%M %p IST")
+    except Exception:
+        return None
+
+
 def _meal_context(db: Session, user: User) -> str:
     """Time-of-day + light seasonal context for 'what should I eat now?' suggestions."""
-    try:
-        now = datetime.now(ZoneInfo("Asia/Kolkata"))
-    except (ZoneInfoNotFoundError, Exception):
-        now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    now = datetime.now(_ist_tz())
 
     hour = now.hour
     if 5 <= hour < 11:
@@ -366,12 +382,19 @@ def _compact_for_llm(name: str, result: Any) -> str:
                     str(o.get("restaurant_name") or o.get("restaurant_id")),
                     str(o.get("status")),
                     f"total={o.get('total')}",
-                    f"eta={o.get('remaining_eta_minutes') if o.get('remaining_eta_minutes') is not None else o.get('eta_minutes')}",
+                    f"eta={o.get('remaining_eta_minutes') if o.get('remaining_eta_minutes') is not None else o.get('eta_minutes')}min",
+                    f"est_ist={_to_ist_label(o.get('estimated_delivery_at'))}",
                     f"items=[{_format_order_items(o)}]",
                 ])
                 for o in result[:5]
             ]
             return "\n".join(lines) or "No orders found."
+        if name in {"place_order", "track_order", "cancel_order"} and isinstance(result, dict):
+            enriched = dict(result)
+            ist_label = _to_ist_label(enriched.get("estimated_delivery_at"))
+            if ist_label:
+                enriched["estimated_delivery_ist"] = ist_label
+            return json.dumps(enriched, ensure_ascii=False, default=str)[:4000]
         return json.dumps(result, ensure_ascii=False, default=str)[:4000]
     except Exception:
         return json.dumps(result, ensure_ascii=False, default=str)[:4000]
