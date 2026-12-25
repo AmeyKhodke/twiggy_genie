@@ -224,9 +224,9 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
 
 /* Chat */
 .messages { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.msg { max-width: 92%; }
+.msg { max-width: 92%; min-width: 0; }
 .msg-user { align-self: flex-end; }
-.msg-assistant { align-self: flex-start; }
+.msg-assistant { align-self: flex-start; max-width: 100%; }
 .msg-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-bottom: 4px; }
 .msg-user .msg-label { text-align: right; }
 .msg-body {
@@ -235,7 +235,8 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   font-size: 14px;
   line-height: 1.55;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  max-width: 100%;
 }
 .msg-user .msg-body { background: var(--orange); color: #fff; border-bottom-right-radius: 3px; }
 .msg-assistant .msg-body { background: #f3f4f6; color: var(--ink); border-bottom-left-radius: 3px; white-space: normal; }
@@ -250,11 +251,11 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   font-size: 12px;
   word-break: break-all;
 }
-.md-table-wrap { overflow-x: auto; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
-.md-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.md-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
+.md-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .md-table th, .md-table td { padding: 6px 9px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
 .md-table th { background: #f9fafb; font-weight: 700; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; }
-.md-table td { word-break: break-word; }
+.md-table td { word-break: normal; overflow-wrap: normal; max-width: 220px; }
 .md-table tr:last-child td { border-bottom: none; }
 .status-line { font-size: 12px; color: var(--orange-dark); padding-left: 4px; }
 
@@ -445,9 +446,10 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
 
 @media (max-width: 900px) {
   .workspace { padding: 10px 12px 8px; gap: 8px; }
-  .profile-strip { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+  .profile-strip { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
   .profile-item { flex: 0 0 auto; white-space: nowrap; }
-  .mobile-tabs { display: flex; }
+  .mobile-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; overflow: visible; padding-bottom: 0; }
+  .mobile-tab { padding: 7px 4px; font-size: 11.5px; text-align: center; overflow: hidden; text-overflow: ellipsis; }
   .columns { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
   .columns > .chat-card,
   .columns > .trace-card,
@@ -460,18 +462,24 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   .columns.mobile-tab-prefs > .side-column .cart-card { display: none; }
 }
 @media (max-width: 640px) {
-  .topbar { padding: 10px 14px; gap: 8px; }
-  .brand-icon { font-size: 26px; }
-  .brand h1 { font-size: 17px; }
+  .topbar { padding: 10px 12px; gap: 8px; }
+  .brand { gap: 8px; min-width: 0; }
+  .brand-icon { font-size: 24px; }
+  .brand h1 { font-size: 16px; white-space: nowrap; }
   .brand p { display: none; }
-  .badge { padding: 4px 9px; font-size: 11px; }
-  .topbar .btn { padding: 6px 10px; font-size: 12px; }
+  .topbar-actions { gap: 6px; flex-shrink: 0; }
+  .badge { padding: 4px 8px; font-size: 10.5px; white-space: nowrap; }
+  .topbar .btn { padding: 6px 10px; font-size: 11.5px; white-space: nowrap; }
+  .profile-item { padding: 4px 10px; font-size: 11px; }
+  .card-head { padding: 10px 12px; }
+  .chat-card .card-head > span.muted { display: none; }
   .onboarding { padding: 16px 12px; }
   .onboarding-card { padding: 18px; }
   .form-grid { grid-template-columns: 1fr; }
-  .messages { padding: 12px; }
-  .msg { max-width: 96%; }
-  .composer { padding: 10px 12px; }
+  .messages { padding: 10px; gap: 10px; }
+  .msg { max-width: 100%; }
+  .msg-body { padding: 10px 12px; font-size: 13.5px; }
+  .composer { padding: 8px 10px; }
   .composer-actions > span.muted { display: none; }
   .composer-buttons { width: 100%; justify-content: flex-end; }
   .footer-note { display: none; }
