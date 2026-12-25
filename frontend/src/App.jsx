@@ -79,6 +79,7 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [address, setAddress] = useState('');
   const [editingProfile, setEditingProfile] = useState(false);
+  const [mobileTab, setMobileTab] = useState('chat'); // chat | cart | trace | prefs
 
   // Chat
   const [messages, setMessages] = useState(() => loadSessionUi(token).messages);
@@ -633,7 +634,7 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app ${token ? 'has-session' : ''}`}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-icon">🧞</span>
@@ -826,7 +827,25 @@ export default function App() {
 
           {error && <div className="error-banner">{error}</div>}
 
-          <div className="columns">
+          <nav className="mobile-tabs" aria-label="Workspace panels">
+            {[
+              ['chat', '💬 Chat'],
+              ['cart', `🛒 Cart${cart.item_count ? ` (${cart.item_count})` : order ? ' •' : ''}`],
+              ['trace', `🔧 Tools (${trace.length})`],
+              ['prefs', `🧠 Memory (${preferences.length})`],
+            ].map(([tab, label]) => (
+              <button
+                key={tab}
+                type="button"
+                className={`mobile-tab ${mobileTab === tab ? 'active' : ''}`}
+                onClick={() => setMobileTab(tab)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
+          <div className={`columns mobile-tab-${mobileTab}`}>
             {/* Chat */}
             <section className="card chat-card">
               <div className="card-head">

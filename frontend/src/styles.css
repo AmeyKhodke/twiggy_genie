@@ -23,7 +23,8 @@ body {
 button, input, select, textarea { font: inherit; }
 code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace; }
 
-.app { min-height: 100vh; display: flex; flex-direction: column; }
+.app { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+.app.has-session { height: 100vh; height: 100dvh; overflow: hidden; }
 
 .topbar {
   display: flex;
@@ -79,6 +80,8 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 .card-head {
   display: flex;
@@ -148,11 +151,23 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
 .profile-edit-actions { display: flex; gap: 6px; }
 
 /* Session workspace */
-.workspace { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 18px; max-width: 1700px; width: 100%; margin: 0 auto; }
+.workspace {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 20px 10px;
+  max-width: 1700px;
+  width: 100%;
+  margin: 0 auto;
+}
 .profile-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+  flex: 0 0 auto;
 }
 .profile-item {
   background: #fff;
@@ -184,17 +199,31 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
   margin-top: 10px;
 }
 
+.mobile-tabs { display: none; gap: 6px; flex: 0 0 auto; overflow-x: auto; padding-bottom: 2px; }
+.mobile-tab {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mobile-tab.active { background: var(--orange); border-color: var(--orange); color: #fff; }
+
 .columns {
   flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: minmax(360px, 1.35fr) minmax(240px, 0.85fr) minmax(320px, 1.05fr);
+  grid-template-columns: minmax(340px, 1.35fr) minmax(240px, 0.85fr) minmax(300px, 1.05fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 14px;
-  min-height: 600px;
-  height: calc(100vh - 155px);
 }
 
 /* Chat */
-.messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.messages { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .msg { max-width: 92%; }
 .msg-user { align-self: flex-end; }
 .msg-assistant { align-self: flex-start; }
@@ -260,7 +289,7 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
 .mic-live { box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.12); }
 
 /* Trace */
-.trace-list { flex: 1; overflow-y: auto; padding: 12px; }
+.trace-list { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; }
 .empty-hint { font-size: 13px; line-height: 1.5; padding: 8px; }
 .trace-item {
   border: 1px solid var(--border);
@@ -414,15 +443,36 @@ code, pre, .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', m
 
 .footer-note { text-align: center; font-size: 11px; color: var(--muted); padding: 4px 0 10px; }
 
-@media (max-width: 1050px) {
-  .columns { grid-template-columns: 1fr 1fr; height: auto; }
-  .chat-card { grid-column: 1 / -1; height: 60vh; }
-  .trace-card, .cart-card, .prefs-card { height: 420px; }
-  .side-column { height: auto; }
+@media (max-width: 900px) {
+  .workspace { padding: 10px 12px 8px; gap: 8px; }
+  .profile-strip { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+  .profile-item { flex: 0 0 auto; white-space: nowrap; }
+  .mobile-tabs { display: flex; }
+  .columns { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+  .columns > .chat-card,
+  .columns > .trace-card,
+  .columns > .side-column { display: none; }
+  .columns.mobile-tab-chat > .chat-card { display: flex; }
+  .columns.mobile-tab-trace > .trace-card { display: flex; }
+  .columns.mobile-tab-cart > .side-column,
+  .columns.mobile-tab-prefs > .side-column { display: flex; }
+  .columns.mobile-tab-cart > .side-column .prefs-card { display: none; }
+  .columns.mobile-tab-prefs > .side-column .cart-card { display: none; }
 }
 @media (max-width: 640px) {
-  .columns { grid-template-columns: 1fr; }
-  .chat-card { height: 65vh; }
+  .topbar { padding: 10px 14px; gap: 8px; }
+  .brand-icon { font-size: 26px; }
+  .brand h1 { font-size: 17px; }
+  .brand p { display: none; }
+  .badge { padding: 4px 9px; font-size: 11px; }
+  .topbar .btn { padding: 6px 10px; font-size: 12px; }
+  .onboarding { padding: 16px 12px; }
+  .onboarding-card { padding: 18px; }
   .form-grid { grid-template-columns: 1fr; }
-  .topbar { flex-direction: column; gap: 10px; align-items: flex-start; }
+  .messages { padding: 12px; }
+  .msg { max-width: 96%; }
+  .composer { padding: 10px 12px; }
+  .composer-actions > span.muted { display: none; }
+  .composer-buttons { width: 100%; justify-content: flex-end; }
+  .footer-note { display: none; }
 }
