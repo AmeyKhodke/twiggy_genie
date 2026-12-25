@@ -158,6 +158,18 @@ CART_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_orders",
+            "description": "List the user's recent/active orders with order_id, status, restaurant_name, total, and ETA. Use when tracking orders without an explicit order_id.",
+            "parameters": {
+                "type": "object",
+                "properties": {"limit": {"type": ["integer", "null"], "default": 5}},
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -228,6 +240,8 @@ def execute_tool(db: Session, user: User, name: str, arguments: dict[str, Any]) 
         return commerce_service.update_cart_item(db, user, req)
     if name == "clear_cart":
         return commerce_service.clear_cart(db, user)
+    if name == "list_orders":
+        return commerce_service.list_orders(db, user, limit=int(args.get("limit") or 5))
     if name == "view_cart":
         return commerce_service.view_cart(db, user)
     if name == "preview_order":

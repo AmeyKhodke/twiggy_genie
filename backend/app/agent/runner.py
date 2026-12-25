@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.agent.prompts import SYSTEM_PROMPT
 from app.agent.tools import CART_TOOL_DEFINITIONS, PREFERENCE_TOOL_DEFINITIONS, TOOL_DEFINITIONS, execute_tool
 from app.models import OrderPreview, Profile, User
-from app.services.commerce_service import view_cart
+from app.services.commerce_service import list_orders, view_cart
 from app.services.preferences import get_preferences, preference_context
 
 MAX_STEPS = 12
@@ -122,6 +122,23 @@ def _cart_context(db: Session, user: User) -> str:
     except Exception:
         pass
     return text
+
+
+def _orders_context(db: Session, user: User) -> str:
+    """Provide recent/active order IDs and live statuses so chat tracking always sees UI-placed orders."""
+    try:
+        orders = list_orders(db, user, limit=3)
+    except Exception:
+        return "Recent orders: unknown."
+    if not orders:
+        return "Recent orders: none."
+    parts = [
+        f"order_id={o.get('id')} restaurant={o.get('restaurant_name') or o.get('restaurant_id')} "
+        f"status={o.get('status')} total=Rs {float(o.get('total') or 0):.0f} "
+        f"eta={o.get('remaining_eta_minutes') if o.get('remaining_eta_minutes') is not None else o.get('eta_minutes')}min"
+        for o in orders
+    ]
+    return "Recent orders: [" + "; ".join(parts) + "]."
 
 
 def _meal_context(db: Session, user: User) -> str:
@@ -331,6 +348,18 @@ def _compact_for_llm(name: str, result: Any) -> str:
                 for d in result.get("dishes", [])
             ]
             return head + "\nDISH_ID|NAME|PRICE|VEG|ALLERGENS|JAIN|PREP|SPICE\n" + "\n".join(dish_lines)
+        if name == "list_orders" and isinstance(result, list):
+            lines = [
+                "|".join([
+                    str(o.get("id")),
+                    str(o.get("restaurant_name") or o.get("restaurant_id")),
+                    str(o.get("status")),
+                    f"total={o.get('total')}",
+                    f"eta={o.get('remaining_eta_minutes') if o.get('remaining_eta_minutes') is not None else o.get('eta_minutes')}",
+                ])
+                for o in result[:5]
+            ]
+            return "\n".join(lines) or "No orders found."
         return json.dumps(result, ensure_ascii=False, default=str)[:4000]
     except Exception:
         return json.dumps(result, ensure_ascii=False, default=str)[:4000]
@@ -351,6 +380,7 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "system", "content": _profile_context(db, user)},
         {"role": "system", "content": _cart_context(db, user)},
+        {"role": "system", "content": _orders_context(db, user)},
         {"role": "system", "content": _meal_context(db, user)},
     ]
     # include only user/assistant text messages from client (bounded history)

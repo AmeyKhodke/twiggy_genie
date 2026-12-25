@@ -486,6 +486,22 @@ export default function App() {
       setPreview(null);
       setCart(await getCart(token));
       setPreferences((await getPreferences(token)).preferences || []);
+      const orderId = placed.id ?? placed.order_id;
+      const restLabel = placed.restaurant_name ? ` from **${placed.restaurant_name}**` : '';
+      const etaLabel = placed.eta_minutes != null ? `, ETA ~${placed.eta_minutes} min` : '';
+      const confirmMsg = (
+        `Order confirmed and placed! ✅\n`
+        + `- Order ID: \`${orderId}\`\n`
+        + `- Status: **${placed.status}**\n`
+        + `- Total: ${currency(placed.total)}${etaLabel}${restLabel}`
+      );
+      const now = Date.now();
+      setMessages((prev) => [
+        ...prev,
+        { id: `u-${now}`, role: 'user', content: 'Yes, I confirmed the order (Place Order button).' },
+        { id: `a-${now + 1}`, role: 'assistant', content: confirmMsg },
+      ]);
+      if (autoSpeakRef.current) speakText(`Order confirmed and placed! Status is ${placed.status}.`);
     } catch (e) {
       setError(e.message);
     } finally {

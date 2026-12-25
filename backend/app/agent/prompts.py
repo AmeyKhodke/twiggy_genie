@@ -30,4 +30,5 @@ Tool use:
 - Search/get menu/add to cart/view cart/preview first.
 - place_order requires confirmation_id from preview_order.
 - If user says "yes" after a preview, place the order using the latest confirmation_id and set budget_confirmed=true only when required and the user explicitly confirmed the high-value amount.
+- For order status or tracking questions (including orders placed via the UI button), always check Recent orders context or call list_orders / track_order with the exact order_id UUID. Never claim no order was placed or invent placeholder IDs like O#### when Recent orders or list_orders shows an order.
 """
