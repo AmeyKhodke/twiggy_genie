@@ -5,9 +5,10 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from dotenv import load_dotenv
@@ -121,6 +122,40 @@ def _cart_context(db: Session, user: User) -> str:
     except Exception:
         pass
     return text
+
+
+def _meal_context(db: Session, user: User) -> str:
+    """Time-of-day + light seasonal context for 'what should I eat now?' suggestions."""
+    try:
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    except (ZoneInfoNotFoundError, Exception):
+        now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+
+    hour = now.hour
+    if 5 <= hour < 11:
+        slot, ideas = "Breakfast", "idli/dosa/poha/upma/paratha, light chai-friendly meals"
+    elif 11 <= hour < 16:
+        slot, ideas = "Lunch", "thali/biryani/rice bowls/dal, filling balanced meals"
+    elif 16 <= hour < 19:
+        slot, ideas = "Evening snacks", "chaat/pakora/sandwich/rolls, light bites"
+    else:
+        slot, ideas = "Dinner", "curry/biryani/noodles/roti combos, comforting dinner meals"
+
+    month = now.month
+    if month in (3, 4, 5, 6):
+        season = "hot summer — prefer lighter, hydrating, less heavy options"
+    elif month in (7, 8, 9):
+        season = "monsoon — warm, freshly cooked comfort food is appealing"
+    else:
+        season = "cooler weather — warm hearty meals work well"
+
+    profile = db.get(Profile, user.id)
+    city = profile.city if profile else "the user's city"
+    return (
+        f"Current context (IST): {now.strftime('%A, %I:%M %p')}, meal slot={slot}, season={season}, city={city}. "
+        f"If the user asks what to eat now/right now, suggest {slot.lower()}-appropriate options ({ideas}) "
+        "that fit their diet/allergens/budget; use tools to find real dishes."
+    )
 
 
 def _parse_duration(value: str | None) -> float:
@@ -316,6 +351,7 @@ def run_agent_chat(db: Session, user: User, messages: list[dict[str, str]]) -> I
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "system", "content": _profile_context(db, user)},
         {"role": "system", "content": _cart_context(db, user)},
+        {"role": "system", "content": _meal_context(db, user)},
     ]
     # include only user/assistant text messages from client (bounded history)
     history = [

@@ -30,10 +30,11 @@ const PREF_KEYS = [
 ];
 const QUICK_PROMPTS = [
   'Suggest a good veg restaurant near me',
+  'What should I eat right now?',
+  'Bhai 300 ke andar kuch spicy veg bhejo, peanut mat daalna',
   'Show me the menu of Chaat Hub 1',
   'Add one safe dish under 250 to my cart',
   'Preview my order',
-  'What is trending in desserts?',
 ];
 
 const ORDER_STEPS = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
@@ -67,6 +68,16 @@ export default function App() {
   const abortRef = useRef(null);
   const chatEndRef = useRef(null);
   const traceSeq = useRef(0);
+
+  // Bonus: voice ordering (speech-in + speech-out, browser Web Speech API)
+  const [listening, setListening] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(false);
+  const recognitionRef = useRef(null);
+  const autoSpeakRef = useRef(false);
+  const voiceSupported =
+    typeof window !== 'undefined' &&
+    ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);
+  const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
   // Tools / cart / order
   const [trace, setTrace] = useState([]);
@@ -127,7 +138,11 @@ export default function App() {
     }
   }
 
-  useEffect(() => () => orderStreamRef.current?.abort(), []);
+  useEffect(() => () => {
+    orderStreamRef.current?.abort();
+    recognitionRef.current?.abort?.();
+    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+  }, []);
 
   // Restore an existing token in this browser tab.
   useEffect(() => {
@@ -269,6 +284,71 @@ export default function App() {
     setError('');
   }
 
+  function speakText(text) {
+    if (!ttsSupported || !text) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      const hasHindi = /[\u0900-\u097F]/.test(text) || /\b(bhai|haan|nahi|karo|bhejo|mat|andar|kuch|abhi|khana)\b/i.test(text);
+      utter.lang = hasHindi ? 'hi-IN' : 'en-IN';
+      utter.rate = 1;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      /* speech synthesis unavailable */
+    }
+  }
+
+  function stopListening() {
+    recognitionRef.current?.abort?.();
+    recognitionRef.current = null;
+    setListening(false);
+  }
+
+  function toggleListening() {
+    if (listening) {
+      stopListening();
+      return;
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      setError('Voice input is not supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+    setError('');
+    const recognition = new SR();
+    recognition.lang = 'en-IN';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.onresult = (event) => {
+      let transcript = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        transcript += event.results[i][0].transcript;
+      }
+      setDraft(transcript.trim());
+      const last = event.results[event.results.length - 1];
+      if (last?.isFinal) {
+        const finalText = transcript.trim();
+        setListening(false);
+        recognitionRef.current = null;
+        if (finalText) sendMessage(finalText);
+      }
+    };
+    recognition.onerror = (event) => {
+      if (event.error !== 'aborted' && event.error !== 'no-speech') {
+        setError(`Voice input error: ${event.error}`);
+      }
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    recognition.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = recognition;
+    setListening(true);
+    recognition.start();
+  }
+
   async function sendMessage(text) {
     const content = (text ?? draft).trim();
     if (!content || !token || busy) return;
@@ -339,6 +419,7 @@ export default function App() {
           setMessages((prev) =>
             prev.map((m) => (m.id === assistantId ? { ...m, content: ev.content || '' } : m))
           );
+          if (autoSpeakRef.current && ev.content) speakText(ev.content);
           break;
         case 'cart':
           setCart(ev.cart);
@@ -696,7 +777,7 @@ export default function App() {
             <section className="card chat-card">
               <div className="card-head">
                 <h2>Genie chat</h2>
-                <span className="muted small">SSE stream · tool calling</span>
+                <span className="muted small">SSE stream · tool calling · voice + Hinglish</span>
               </div>
               <div className="messages">
                 {messages.length === 0 && (
@@ -743,16 +824,43 @@ export default function App() {
                   disabled={busy}
                 />
                 <div className="composer-actions">
-                  <span className="muted small">Enter to send · Shift+Enter for newline</span>
-                  {busy ? (
-                    <button type="button" className="btn btn-ghost" onClick={stopStream}>
-                      Stop
+                  <span className="muted small">
+                    {listening ? 'Listening… speak now' : 'Enter to send · Shift+Enter for newline'}
+                  </span>
+                  <div className="composer-buttons">
+                    <button
+                      type="button"
+                      className={`btn btn-ghost small-btn ${autoSpeak ? 'btn-active' : ''}`}
+                      onClick={() => {
+                        const next = !autoSpeakRef.current;
+                        autoSpeakRef.current = next;
+                        setAutoSpeak(next);
+                        if (!next && ttsSupported) window.speechSynthesis.cancel();
+                      }}
+                      title={ttsSupported ? 'Read Genie replies aloud' : 'Speech output not supported in this browser'}
+                      disabled={!ttsSupported}
+                    >
+                      {autoSpeak ? '🔊 Voice on' : '🔇 Read aloud'}
                     </button>
-                  ) : (
-                    <button type="submit" className="btn btn-primary" disabled={!draft.trim()}>
-                      Send
+                    <button
+                      type="button"
+                      className={`btn btn-ghost small-btn ${listening ? 'btn-active mic-live' : ''}`}
+                      onClick={toggleListening}
+                      title={voiceSupported ? 'Voice input' : 'Voice input not supported in this browser'}
+                      disabled={busy || !voiceSupported}
+                    >
+                      {listening ? '⏹ Stop mic' : '🎙 Speak'}
                     </button>
-                  )}
+                    {busy ? (
+                      <button type="button" className="btn btn-ghost" onClick={stopStream}>
+                        Stop
+                      </button>
+                    ) : (
+                      <button type="submit" className="btn btn-primary" disabled={!draft.trim()}>
+                        Send
+                      </button>
+                    )}
+                  </div>
                 </div>
               </form>
             </section>

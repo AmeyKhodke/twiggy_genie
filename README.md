@@ -361,7 +361,15 @@ PUT    /api/me          # same as PATCH
 - [x] G3 Live order tracking (SSE status stream, status timeline + progress + remaining ETA, order history restore, live UI stepper, 3 pytest cases)
 - [ ] Integration verification (full 8-tool auth matrix, external MCP client against deployed URL, deployed end-to-end chat-to-delivery)
 - [ ] Deployment + final docs/submission
-- [ ] Bonus features
+- [x] Bonus: Hinglish understanding & replies (Genie understands Hinglish queries like "300 ke andar spicy veg bhejo, peanut mat daalna" and mirrors language)
+- [x] Bonus: Time-of-day / weather-aware suggestions (IST meal slot + seasonal context injected into agent; "What should I eat right now?" grounded by tools)
+- [x] Bonus: Voice ordering (browser Web Speech API mic input + read-aloud toggle; no extra backend key)
+
+## Bonus features (implemented)
+
+- **Hinglish understanding & replies**: `SYSTEM_PROMPT` instructs Genie to understand Hinglish/Roman-Hindi food requests ("bhai 300 ke andar kuch spicy veg bhejo, peanut mat daalna", "haan place kar do", "nahi") and mirror the user's language. Confirmation safety is unchanged: "haan/yes/ok/place kar do" only places an order after a preview is shown.
+- **Time-of-day / weather-aware suggestions**: the agent receives IST meal-slot context (Breakfast/Lunch/Evening snacks/Dinner) plus a light seasonal hint and the user's city; "What should I eat right now?" returns grounded, time-appropriate suggestions that respect diet/allergens/budget.
+- **Voice ordering**: the web UI adds a 🎙 mic button (Web Speech `SpeechRecognition`, `en-IN`) and 🔊 read-aloud toggle (`speechSynthesis`) — no backend keys, works in Chrome/Edge (HTTPS/localhost).
 
 ## Docs
 
