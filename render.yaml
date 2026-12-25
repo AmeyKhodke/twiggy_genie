@@ -1,7 +1,7 @@
 # Render Blueprint: Postgres + FastAPI/MCP backend.
 # Deploy via Render Dashboard -> New -> Blueprint -> select this repo.
-# Set JWT_SECRET, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL as environment variables in the dashboard
-# (never commit secrets). FRONTEND_URL = your deployed Vercel frontend URL.
+# Set LLM_API_KEY, LLM_MODEL, LLM_FALLBACK_MODEL (optional) in the Render dashboard when
+# prompted by Blueprint sync; never commit secrets. FRONTEND_URL = your Vercel frontend URL.
 databases:
   - name: twiggy-genie-db
     databaseName: twiggy_genie
@@ -28,3 +28,9 @@ services:
         value: http://localhost:5173
       - key: LLM_BASE_URL
         value: https://api.groq.com/openai/v1
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LLM_FALLBACK_MODEL
+        sync: false
